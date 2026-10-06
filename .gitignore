@@ -1,4 +1,7 @@
 /target
+/bin/
+/.crates.toml
+/.crates2.json
 .DS_Store
 .pi-persona/
 .pi-subagents/

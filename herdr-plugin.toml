@@ -6,19 +6,19 @@ description = "Agent-aware project switcher — muster your projects into worksp
 platforms = ["linux", "macos"]
 
 [[build]]
-command = ["cargo", "build", "--release"]
+command = ["cargo", "install", "--path", ".", "--root", ".", "--locked", "--force"]
 
 [[panes]]
 id = "picker"
 title = "Muster"
 placement = "zoomed"
-command = ["./target/release/herdr-muster"]
+command = ["./bin/herdr-muster"]
 
 [[panes]]
 id = "jump-pane"
 title = "Jump Pane"
 placement = "zoomed"
-command = ["./target/release/herdr-muster", "--jump-pane"]
+command = ["./bin/herdr-muster", "--jump-pane"]
 
 [[actions]]
 id = "open"

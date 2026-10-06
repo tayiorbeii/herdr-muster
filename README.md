@@ -29,15 +29,23 @@ two workspaces for the same repo.
 
 ## Install
 
-You'll need a Rust toolchain, since `herdr plugin install` compiles the binary
-from source when it sets the plugin up.
+You'll need a Rust toolchain, since `herdr plugin install` compiles and installs
+the binary from source when it sets the plugin up.
 
     herdr plugin install tayiorbeii/herdr-muster
 
+The plugin runs its installed `bin/herdr-muster`, not a disposable executable in
+`target/`. Removing Rust build artifacts (for example with `mo purge`) therefore
+does not break the picker. Prefer a managed Herdr installation for daily use;
+a local link depends on the linked checkout remaining available.
+
 ### Working on it locally
 
-    cargo build --release
+    cargo install --path . --root . --locked --force
     herdr plugin link /path/to/herdr-muster   # e.g. ~/dev/herdr-muster
+
+Repeat the install command after source changes to update the executable that
+Herdr runs. `cargo build` alone only updates disposable build output.
 
 ## Configure
 
