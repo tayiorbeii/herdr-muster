@@ -2,6 +2,7 @@ mod config;
 mod herdr;
 mod jump_pane;
 mod model;
+mod para;
 mod picker;
 mod refresh;
 mod registry;
