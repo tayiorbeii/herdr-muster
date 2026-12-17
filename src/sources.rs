@@ -222,6 +222,7 @@ mod tests {
             ],
             roots: vec![],
             use_zoxide: true,
+            para_cards_dir: None,
         };
         let z = vec![
             a.to_string_lossy().to_string(),
@@ -247,6 +248,7 @@ mod tests {
                 paths: Vec::new(),
                 roots: Vec::new(),
                 use_zoxide: false,
+                para_cards_dir: None,
             },
             &[],
             &[most_recent.clone(), first.clone()],
@@ -269,6 +271,7 @@ mod tests {
             paths: vec![],
             roots: vec![root.to_string_lossy().to_string()],
             use_zoxide: false,
+            para_cards_dir: None,
         };
         let cancellation = Arc::new(AtomicBool::new(false));
         let worker_cancellation = cancellation.clone();
@@ -340,6 +343,7 @@ mod tests {
             paths: vec![dir.to_string_lossy().to_string()],
             roots: vec![],
             use_zoxide: false,
+            para_cards_dir: None,
         };
         let cancellation = AtomicBool::new(false);
         let got = gather(&cfg, &[], &cancellation).unwrap();

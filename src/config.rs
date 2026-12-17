@@ -7,6 +7,7 @@ pub struct Config {
     pub paths: Vec<String>,
     pub roots: Vec<String>,
     pub use_zoxide: bool,
+    pub para_cards_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -46,6 +47,7 @@ impl Default for Config {
             paths: Vec::new(),
             roots: Vec::new(),
             use_zoxide: true,
+            para_cards_dir: None,
         }
     }
 }
@@ -61,6 +63,15 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 impl Config {
+    #[allow(dead_code)] // used from slice a2
+    pub fn para_cards_path(&self) -> Option<PathBuf> {
+        self.para_cards_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(expand_tilde)
+    }
+
     pub fn load(path: &Path) -> Result<Config, String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
@@ -106,6 +117,41 @@ mod tests {
         assert_eq!(cfg.paths, vec!["~/dev/api".to_string()]);
         assert_eq!(cfg.roots, vec!["~/dev".to_string()]);
         assert!(!cfg.use_zoxide);
+    }
+    #[test]
+    fn para_cards_path_is_absent_by_default() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        assert_eq!(Config::load(&path).unwrap().para_cards_path(), None);
+
+        std::fs::write(&path, "use_zoxide = false").unwrap();
+        assert_eq!(Config::load(&path).unwrap().para_cards_path(), None);
+    }
+    #[test]
+    fn parses_para_cards_dir() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        write!(f, r#"para_cards_dir = "cards""#).unwrap();
+        let cfg = Config::load(f.path()).unwrap();
+        assert_eq!(cfg.para_cards_dir.as_deref(), Some("cards"));
+        assert_eq!(cfg.para_cards_path(), Some(PathBuf::from("cards")));
+    }
+    #[test]
+    fn para_cards_path_trims_and_expands_tilde() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        write!(f, r#"para_cards_dir = "  ~/x  ""#).unwrap();
+        let cfg = Config::load(f.path()).unwrap();
+        assert_eq!(
+            cfg.para_cards_path(),
+            Some(dirs::home_dir().unwrap().join("x"))
+        );
+    }
+    #[test]
+    fn para_cards_path_ignores_blank_values() {
+        for value in ["", " \t "] {
+            let mut f = tempfile::NamedTempFile::new().unwrap();
+            write!(f, "para_cards_dir = {value:?}").unwrap();
+            assert_eq!(Config::load(f.path()).unwrap().para_cards_path(), None);
+        }
     }
     #[test]
     fn loads_jump_pane_sessions_without_changing_legacy_config() {
