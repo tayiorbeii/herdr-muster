@@ -241,6 +241,13 @@ mod tests {
                 format!("list value for {key}")
             );
         }
+
+        // A plain duplicate in otherwise valid frontmatter, and an unclosed list.
+        let valid = "slug: alpha\narea: tools\nrepo_path: repo\n";
+        let text = format!("---\n{valid}title: First\ntitle: Second\n---");
+        assert_eq!(parse_card(&text).unwrap_err(), "duplicate key: title");
+        let text = format!("---\n{valid}title: [unfinished\n---");
+        assert_eq!(parse_card(&text).unwrap_err(), "list value for title");
     }
 
     #[test]
