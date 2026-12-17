@@ -503,6 +503,7 @@ mod tests {
         let projects = vec![crate::sources::Candidate {
             path: PathBuf::from("/configured"),
             display: "/configured".into(),
+            card: None,
         }];
         let rows = model::assemble(
             &HashMap::new(),

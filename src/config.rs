@@ -63,7 +63,6 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 impl Config {
-    #[allow(dead_code)] // used from slice a2
     pub fn para_cards_path(&self) -> Option<PathBuf> {
         self.para_cards_dir
             .as_deref()

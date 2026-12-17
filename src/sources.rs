@@ -1,5 +1,6 @@
 use crate::config::{expand_tilde, Config};
-use std::collections::BTreeSet;
+use crate::para::{Card, CardStatus};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Candidate {
     pub path: PathBuf,
     pub display: String,
+    #[allow(dead_code)] // read once the picker groups by area
+    pub card: Option<Card>,
 }
 
 pub fn basename(p: &Path) -> String {
@@ -83,7 +86,21 @@ pub fn is_project_root(p: &Path) -> bool {
     is_project_root_with_cancellation(p, &cancellation).unwrap_or(false)
 }
 
-fn finalize(raw: Vec<PathBuf>, cancellation: &AtomicBool) -> Option<Vec<Candidate>> {
+fn finalize(
+    raw: Vec<PathBuf>,
+    cards: &[Card],
+    cancellation: &AtomicBool,
+) -> Option<Vec<Candidate>> {
+    let mut cards_by_path = BTreeMap::new();
+    for card in cards {
+        if cancelled(cancellation) {
+            return None;
+        }
+        if let Ok(canon) = std::fs::canonicalize(&card.repo_path) {
+            cards_by_path.entry(canon).or_insert(card);
+        }
+    }
+
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for p in raw {
@@ -106,6 +123,7 @@ fn finalize(raw: Vec<PathBuf>, cancellation: &AtomicBool) -> Option<Vec<Candidat
                 // zoxide entry must not be able to inject escape sequences).
                 // The path itself is preserved untouched for identity.
                 display: crate::herdr::sanitize_text(&collapse_home(&canon)),
+                card: cards_by_path.get(&canon).copied().cloned(),
                 path: canon,
             });
         }
@@ -141,6 +159,26 @@ where
         }
         raw.push(expand_tilde(p));
     }
+    let kept_cards: Vec<_> = if let Some(dir) = cfg.para_cards_path() {
+        // Card loading warnings are currently discarded.
+        let (cards, _) = crate::para::load_cards(&dir);
+        if cancelled(cancellation) {
+            return None;
+        }
+        cards
+            .into_iter()
+            .filter(|card| card.status != CardStatus::Archived)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for card in &kept_cards {
+        checkpoint();
+        if cancelled(cancellation) {
+            return None;
+        }
+        raw.push(card.repo_path.clone());
+    }
     // roots + zoxide are noisy: keep only git repo roots.
     for r in &cfg.roots {
         checkpoint();
@@ -165,7 +203,7 @@ where
             }
         }
     }
-    finalize(raw, cancellation)
+    finalize(raw, &kept_cards, cancellation)
 }
 
 /// Returns `None` when cancellation interrupts discovery, so callers do not
@@ -196,6 +234,250 @@ mod tests {
     use std::sync::{mpsc, Arc};
     use std::thread;
     use std::time::Duration;
+
+    fn write_card(file: &Path, slug: &str, status: &str, repo_path: &Path) {
+        assert!(repo_path.is_absolute());
+        fs::write(
+            file,
+            format!(
+                "---\nslug: {slug}\narea: tools\nstatus: {status}\nrepo_path: '{}'\n---\n",
+                repo_path.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    fn card_config(dir: &Path) -> Config {
+        Config {
+            para_cards_dir: Some(dir.display().to_string()),
+            use_zoxide: false,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn gather_without_cards_preserves_existing_candidates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let recent = tmp.path().join("alpha");
+        let explicit = tmp.path().join("beta");
+        let root = tmp.path().join("projects");
+        let repo = root.join("gamma");
+        let zoxide = tmp.path().join("delta");
+        let plain = root.join("epsilon");
+        for dir in [
+            &recent,
+            &explicit,
+            &repo.join(".git"),
+            &zoxide.join(".git"),
+            &plain,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        write_card(&tmp.path().join("a.md"), "epsilon", "active", &plain);
+        let cfg = Config {
+            paths: vec![explicit.display().to_string()],
+            roots: vec![root.display().to_string()],
+            ..Config::default()
+        };
+
+        let got = gather_with_recent(
+            &cfg,
+            &[zoxide.display().to_string(), repo.display().to_string()],
+            std::slice::from_ref(&recent),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+
+        let expected = [recent, explicit, repo, zoxide].map(|dir| {
+            let path = fs::canonicalize(dir).unwrap();
+            Candidate {
+                display: crate::herdr::sanitize_text(&collapse_home(&path)),
+                path,
+                card: None,
+            }
+        });
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn gather_includes_plain_card_directories_between_paths_and_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("alpha");
+        let plain = tmp.path().join("beta");
+        let root = tmp.path().join("projects");
+        let repo = root.join("gamma");
+        fs::create_dir(&explicit).unwrap();
+        fs::create_dir(&plain).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write_card(&tmp.path().join("a.md"), "beta", "active", &plain);
+        let cfg = Config {
+            paths: vec![explicit.display().to_string()],
+            roots: vec![root.display().to_string()],
+            ..card_config(tmp.path())
+        };
+
+        let got = gather(&cfg, &[], &AtomicBool::new(false)).unwrap();
+
+        let paths: Vec<_> = got.iter().map(|candidate| candidate.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [explicit, plain, repo].map(|dir| fs::canonicalize(dir).unwrap())
+        );
+        assert_eq!(got[1].card.as_ref().unwrap().slug, "beta");
+    }
+
+    #[test]
+    fn gather_excludes_archived_cards_and_keeps_other_statuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archived = tmp.path().join("alpha");
+        let parked = tmp.path().join("beta");
+        let unknown = tmp.path().join("gamma");
+        let empty = tmp.path().join("delta");
+        for dir in [&archived, &parked, &unknown, &empty] {
+            fs::create_dir(dir).unwrap();
+        }
+        for (file, slug, status, dir) in [
+            ("a.md", "alpha", "archived", &archived),
+            ("b.md", "epsilon", "archived", &parked),
+            ("c.md", "beta", "parked", &parked),
+            ("d.md", "gamma", "someday", &unknown),
+            ("e.md", "delta", "", &empty),
+        ] {
+            write_card(&tmp.path().join(file), slug, status, dir);
+        }
+        let mut cfg = card_config(tmp.path());
+        let cancellation = AtomicBool::new(false);
+
+        let got = gather(&cfg, &[], &cancellation).unwrap();
+
+        let paths: Vec<_> = got.iter().map(|candidate| candidate.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [parked, unknown, empty].map(|dir| fs::canonicalize(dir).unwrap())
+        );
+        assert_eq!(got[0].card.as_ref().unwrap().slug, "beta");
+        assert_eq!(got[0].card.as_ref().unwrap().status, CardStatus::Parked);
+        assert_eq!(
+            got[1].card.as_ref().unwrap().status,
+            CardStatus::Other("someday".into())
+        );
+        assert_eq!(
+            got[2].card.as_ref().unwrap().status,
+            CardStatus::Other(String::new())
+        );
+
+        cfg.paths.push(archived.display().to_string());
+        let with_explicit = gather(&cfg, &[], &cancellation).unwrap();
+        assert_eq!(with_explicit[0].path, fs::canonicalize(archived).unwrap());
+        assert_eq!(with_explicit[0].card, None);
+        assert_eq!(with_explicit[1..], got);
+    }
+
+    #[test]
+    fn gather_drops_card_paths_that_are_missing_or_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("alpha");
+        let file = tmp.path().join("beta");
+        let dir = tmp.path().join("gamma");
+        fs::write(&file, "").unwrap();
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &missing);
+        write_card(&tmp.path().join("b.md"), "beta", "active", &file);
+        write_card(&tmp.path().join("c.md"), "gamma", "active", &dir);
+
+        let got = gather(&card_config(tmp.path()), &[], &AtomicBool::new(false)).unwrap();
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, fs::canonicalize(dir).unwrap());
+        assert_eq!(got[0].card.as_ref().unwrap().slug, "gamma");
+    }
+
+    #[test]
+    fn gather_attaches_card_to_an_explicit_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("alpha");
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &dir);
+        let cfg = Config {
+            paths: vec![dir.display().to_string()],
+            ..card_config(tmp.path())
+        };
+
+        let got = gather(&cfg, &[], &AtomicBool::new(false)).unwrap();
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, fs::canonicalize(dir).unwrap());
+        assert_eq!(got[0].card.as_ref().unwrap().slug, "alpha");
+    }
+
+    #[test]
+    fn gather_attaches_card_to_a_recent_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("alpha");
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &dir);
+
+        let got = gather_with_recent(
+            &card_config(tmp.path()),
+            &[],
+            std::slice::from_ref(&dir),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, fs::canonicalize(dir).unwrap());
+        assert_eq!(got[0].card.as_ref().unwrap().slug, "alpha");
+    }
+
+    #[test]
+    fn gather_prefers_the_first_card_by_filename_for_a_shared_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("beta");
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("b.md"), "alpha", "active", &dir);
+        write_card(&tmp.path().join("a.md"), "zeta", "active", &dir);
+
+        let got = gather(&card_config(tmp.path()), &[], &AtomicBool::new(false)).unwrap();
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, fs::canonicalize(dir).unwrap());
+        assert_eq!(got[0].card.as_ref().unwrap().slug, "zeta");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gather_matches_a_symlinked_card_path_without_rewriting_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("alpha");
+        let link = tmp.path().join("beta");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &link);
+        let cfg = Config {
+            paths: vec![real.display().to_string()],
+            ..card_config(tmp.path())
+        };
+
+        let got = gather(&cfg, &[], &AtomicBool::new(false)).unwrap();
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, fs::canonicalize(real).unwrap());
+        assert_eq!(got[0].card.as_ref().unwrap().repo_path, link);
+    }
+
+    #[test]
+    fn gather_returns_none_when_cancelled_with_only_cards() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("alpha");
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &dir);
+
+        assert_eq!(
+            gather(&card_config(tmp.path()), &[], &AtomicBool::new(true)),
+            None
+        );
+    }
 
     #[test]
     fn git_repos_under_finds_only_repos() {
