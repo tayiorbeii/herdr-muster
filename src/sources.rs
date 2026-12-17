@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Candidate {
     pub path: PathBuf,
     pub display: String,
-    #[allow(dead_code)] // read once the picker groups by area
     pub card: Option<Card>,
 }
 

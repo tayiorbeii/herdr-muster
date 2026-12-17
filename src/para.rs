@@ -4,7 +4,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // read once the picker groups by area
 pub struct Card {
     pub slug: String,
     pub title: Option<String>,
@@ -14,7 +13,6 @@ pub struct Card {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // read once the picker groups by area
 pub enum CardStatus {
     Active,
     Parked,

@@ -288,6 +288,9 @@ impl SearchDocument {
                 push_unique(&mut fields, disambiguator.clone());
             }
         }
+        if let Some(area) = &row.area {
+            push_unique(&mut fields, area.clone());
+        }
 
         match &row.kind {
             Kind::Open { state, agent, .. } => {
@@ -387,6 +390,25 @@ fn group_indices_by_space(rows: &[Row], indices: Vec<usize>, alphabetical: bool)
         .collect()
 }
 
+fn group_indices_by_area(rows: &[Row], indices: Vec<usize>, alphabetical: bool) -> Vec<usize> {
+    let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+    for index in indices {
+        let area = rows[index].area.as_deref();
+        if let Some((_, members)) = groups.iter_mut().find(|(existing, _)| *existing == area) {
+            members.push(index);
+        } else {
+            groups.push((area, vec![index]));
+        }
+    }
+    if alphabetical {
+        groups.sort_by_key(|(area, _)| (area.is_none(), *area));
+    }
+    groups
+        .into_iter()
+        .flat_map(|(_, members)| members)
+        .collect()
+}
+
 fn push_unique(fields: &mut Vec<String>, value: String) {
     if !value.is_empty() && !fields.iter().any(|existing| existing == &value) {
         fields.push(value);
@@ -405,6 +427,7 @@ fn filter(rows: &[Row], query: &str, matcher: &mut Matcher) -> Vec<usize> {
             sections[group] =
                 group_indices_by_space(rows, std::mem::take(&mut sections[group]), true);
         }
+        sections[3] = group_indices_by_area(rows, std::mem::take(&mut sections[3]), true);
         return sections.into_iter().flatten().collect();
     }
 
@@ -440,6 +463,7 @@ fn filter(rows: &[Row], query: &str, matcher: &mut Matcher) -> Vec<usize> {
     for group in [1, 2] {
         sections[group] = group_indices_by_space(rows, std::mem::take(&mut sections[group]), false);
     }
+    sections[3] = group_indices_by_area(rows, std::mem::take(&mut sections[3]), false);
     sections.into_iter().flatten().collect()
 }
 
@@ -844,6 +868,21 @@ fn space_header_item(space: &crate::model::SpaceContext, width: usize) -> ListIt
     ListItem::new(Line::from(truncate_spans(spans, width)))
 }
 
+fn area_header_item(area: Option<&str>, width: usize) -> ListItem<'static> {
+    let style = Style::default().fg(SKY).add_modifier(Modifier::BOLD);
+    let spans = match area {
+        Some(area) => vec![
+            Span::styled("  ↳ AREA · ", style),
+            Span::styled(
+                area.to_owned(),
+                Style::default().fg(FG).add_modifier(Modifier::BOLD),
+            ),
+        ],
+        None => vec![Span::styled("  ↳ NO AREA", style)],
+    };
+    ListItem::new(Line::from(truncate_spans(spans, width)))
+}
+
 fn build(
     rows: &[Row],
     filtered: &[usize],
@@ -862,6 +901,16 @@ fn build_with_anchor(
 ) -> (Vec<ListItem<'static>>, usize, Vec<Option<usize>>) {
     let tab_spaces = section_spaces(rows, filtered, 1);
     let pane_spaces = section_spaces(rows, filtered, 2);
+    let mut project_areas = Vec::new();
+    for &index in filtered {
+        let row = &rows[index];
+        if matches!(row.kind, Kind::Dormant) {
+            let area = row.area.as_deref();
+            if !project_areas.contains(&area) {
+                project_areas.push(area);
+            }
+        }
+    }
     let active_item = anchor
         .and_then(|id| rows.iter().find(|row| row.id() == *id))
         .or_else(|| filtered.get(selected).and_then(|index| rows.get(*index)));
@@ -870,6 +919,7 @@ fn build_with_anchor(
     let mut selected_position = 0;
     let mut last_group = None;
     let mut last_space: Option<(String, Option<String>)> = None;
+    let mut last_area: Option<Option<String>> = None;
     let mut open_index = 0usize;
     for (filtered_index, row_index) in filtered.iter().copied().enumerate() {
         let row = &rows[row_index];
@@ -892,6 +942,8 @@ fn build_with_anchor(
                     Some(disambiguator) => format!("IN {} · {disambiguator}", space.label),
                     None => format!("IN SPACE {}", space.label),
                 }
+            } else if let (3, [Some(area)]) = (group, project_areas.as_slice()) {
+                format!("IN AREA {area}")
             } else {
                 default_suffix.to_string()
             };
@@ -899,6 +951,9 @@ fn build_with_anchor(
             row_positions.push(None);
             last_group = Some(group);
             last_space = None;
+            if group == 3 {
+                last_area = None;
+            }
         }
         if spaces.len() > 1 && matches!(group, 1 | 2) {
             if let Some(space) = &row.space {
@@ -909,6 +964,11 @@ fn build_with_anchor(
                     last_space = Some(key);
                 }
             }
+        }
+        if group == 3 && project_areas.len() > 1 && last_area.as_ref() != Some(&row.area) {
+            items.push(area_header_item(row.area.as_deref(), width));
+            row_positions.push(None);
+            last_area = Some(row.area.clone());
         }
         if filtered_index == selected {
             selected_position = items.len();
@@ -1422,6 +1482,7 @@ mod tests {
                 disambiguator: None,
                 number: None,
             }),
+            area: None,
             kind: Kind::Open {
                 workspace_id: name.into(),
                 state: AgentState::Working,
@@ -1450,8 +1511,70 @@ mod tests {
             pane_names: Vec::new(),
             tab_names: Vec::new(),
             space: None,
+            area: None,
             kind: Kind::Dormant,
         }
+    }
+
+    fn project_in_area(name: &str, area: &str) -> Row {
+        let mut row = project(name, name, name);
+        row.area = Some(area.into());
+        row
+    }
+
+    #[test]
+    fn empty_query_groups_projects_by_area_in_source_order() {
+        let rows = [
+            project("alpha-2", "alpha-2", "/alpha-2"),
+            project_in_area("alpha-4", "work"),
+            project_in_area("alpha-3", "tools"),
+            project("alpha-1", "alpha-1", "/alpha-1"),
+            project_in_area("alpha-0", "tools"),
+            project_in_area("alpha-5", "work"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "", &mut matcher), [2, 4, 1, 5, 0, 3]);
+    }
+
+    #[test]
+    fn empty_query_orders_areas_by_case_sensitive_bytes() {
+        let rows = [
+            project_in_area("alpha-1", "tools"),
+            project_in_area("alpha-2", "Work"),
+            project_in_area("alpha-3", "Tools"),
+            project_in_area("alpha-4", "tools"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "", &mut matcher), [2, 1, 0, 3]);
+    }
+
+    #[test]
+    fn projects_match_their_area_name() {
+        let rows = [
+            project_in_area("alpha-1", "tools"),
+            project_in_area("alpha-2", "work"),
+            project_in_area("alpha-3", "tools"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "tools", &mut matcher), [0, 2]);
+    }
+
+    #[test]
+    fn query_orders_project_groups_by_their_best_match() {
+        let rows = [
+            project_in_area("a-l-p-h-a", "tools"),
+            project_in_area("alpha", "work"),
+            project("alpha", "alpha", "/alpha-1"),
+            project_in_area("alpha", "tools"),
+            project_in_area("a-l-p-h-a", "work"),
+            project("a-l-p-h-a", "a-l-p-h-a", "/alpha-2"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "alpha", &mut matcher), [1, 4, 2, 5, 3, 0]);
     }
 
     #[test]
@@ -1754,6 +1877,7 @@ mod tests {
                 disambiguator: None,
                 number: None,
             }),
+            area: None,
             kind: Kind::Tab {
                 workspace_id: workspace.into(),
                 tab_id: tab_id.into(),
@@ -1775,6 +1899,7 @@ mod tests {
                 disambiguator: None,
                 number: None,
             }),
+            area: None,
             kind: Kind::Pane {
                 workspace_id: workspace.into(),
                 tab_id: Some("w1:t1".into()),
@@ -1962,6 +2087,104 @@ mod tests {
         assert!(debug[2].contains("TABS"), "{}", debug[2]);
         assert!(debug[4].contains("PANES"), "{}", debug[4]);
         assert!(debug[6].contains("PROJECTS"), "{}", debug[6]);
+    }
+
+    #[test]
+    fn build_preserves_projects_header_when_no_projects_have_an_area() {
+        let rows = [
+            open("alpha", "~/alpha", "/alpha", &[]),
+            project("alpha-1", "~/alpha-1", "/alpha-1"),
+            project("alpha-2", "~/alpha-2", "/alpha-2"),
+        ];
+        let width = 100;
+        let (items, _, row_positions) = build(&rows, &[0, 1, 2], 0, width);
+
+        assert_eq!(items[2], header_item("PROJECTS", "NOT OPEN YET", width));
+        assert_eq!(items.len(), rows.len() + 2);
+        assert_eq!(row_positions, [None, Some(0), None, Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn build_uses_the_only_visible_project_area_in_the_section_header() {
+        let rows = [
+            project_in_area("alpha-1", "tools"),
+            project_in_area("alpha-2", "work"),
+            project_in_area("alpha-3", "tools"),
+            project("alpha-4", "~/alpha-4", "/alpha-4"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+        let filtered = filter(&rows, "tools", &mut matcher);
+        let width = 100;
+        let (items, _, row_positions) = build(&rows, &filtered, 0, width);
+
+        assert_eq!(items[0], header_item("PROJECTS", "IN AREA tools", width));
+        assert_eq!(items.len(), filtered.len() + 1);
+        assert_eq!(row_positions, [None, Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn build_adds_nonselectable_headers_for_each_project_area() {
+        let rows = [
+            project_in_area("alpha-1", "work"),
+            project("alpha-2", "~/alpha-2", "/alpha-2"),
+            project_in_area("alpha-3", "tools"),
+            project_in_area("alpha-4", "tools"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+        let filtered = filter(&rows, "", &mut matcher);
+        let width = 100;
+        let (items, selected_position, row_positions) = build(&rows, &filtered, 0, width);
+
+        assert_eq!(items[0], header_item("PROJECTS", "NOT OPEN YET", width));
+        for (position, area) in [(1, "tools"), (4, "work")] {
+            let header = format!("{:?}", items[position]);
+            assert!(header.contains("  ↳ AREA · "), "{header}");
+            assert!(header.contains(area), "{header}");
+        }
+        assert!(format!("{:?}", items[6]).contains("  ↳ NO AREA"));
+        assert_eq!(
+            row_positions,
+            [None, None, Some(0), Some(1), None, Some(2), None, Some(3)]
+        );
+        assert_eq!(row_positions[selected_position], Some(0));
+    }
+
+    #[test]
+    fn build_shows_no_area_first_when_the_best_match_has_no_area() {
+        let rows = [
+            project_in_area("a-l-p-h-a", "tools"),
+            project("alpha", "alpha", "/alpha"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+        let filtered = filter(&rows, "alpha", &mut matcher);
+        let (items, selected_position, row_positions) = build(&rows, &filtered, 0, 100);
+
+        assert!(format!("{:?}", items[1]).contains("  ↳ NO AREA"));
+        assert_eq!(row_positions[1], None);
+        assert_eq!(row_positions[selected_position], Some(0));
+    }
+
+    #[test]
+    fn next_section_selects_the_first_project_in_the_first_area() {
+        let rows = vec![
+            open("alpha", "~/alpha", "/alpha", &[]),
+            project_in_area("alpha-1", "work"),
+            project_in_area("alpha-3", "tools"),
+            project_in_area("alpha-2", "tools"),
+        ];
+        let mut state = PickerState {
+            rows,
+            query: String::new(),
+            selected: 0,
+        };
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+        let filtered = state.filtered(&mut matcher);
+
+        state.next_section(&filtered);
+
+        let selected = &state.rows[filtered[state.selected]];
+        assert_eq!(selected.area.as_deref(), Some("tools"));
+        assert_eq!(selected.name, "alpha-3");
     }
 
     #[test]

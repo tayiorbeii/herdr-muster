@@ -106,6 +106,7 @@ pub struct Row {
     pub tab_names: Vec<String>,
     /// Human-facing Herdr space identity for live workspace, tab, and pane rows.
     pub space: Option<SpaceContext>,
+    pub area: Option<String>,
     pub kind: Kind,
 }
 
@@ -301,6 +302,7 @@ pub fn assemble(
                 pane_names: Vec::new(),
                 tab_names: Vec::new(),
                 space: Some(space.clone()),
+                area: None,
                 kind: Kind::Tab {
                     workspace_id: workspace.workspace_id.clone(),
                     tab_id: tab.tab_id.clone(),
@@ -329,6 +331,7 @@ pub fn assemble(
                 pane_names: Vec::new(),
                 tab_names: Vec::new(),
                 space: Some(space.clone()),
+                area: None,
                 kind: Kind::Pane {
                     workspace_id: workspace.workspace_id.clone(),
                     tab_id: pane.tab_id.clone(),
@@ -346,6 +349,7 @@ pub fn assemble(
             pane_names: pane_names.get(id).cloned().unwrap_or_default(),
             tab_names: tab_names.get(id).cloned().unwrap_or_default(),
             space: Some(space),
+            area: None,
             kind: Kind::Open {
                 workspace_id: workspace.workspace_id.clone(),
                 state,
@@ -365,6 +369,11 @@ pub fn assemble(
             pane_names: Vec::new(),
             tab_names: Vec::new(),
             space: None,
+            area: candidate
+                .card
+                .as_ref()
+                .map(|card| crate::herdr::sanitize_text(&card.area).trim().to_string())
+                .filter(|area| !area.is_empty()),
             kind: Kind::Dormant,
         });
     }
@@ -512,6 +521,31 @@ mod tests {
             path: PathBuf::from(path),
             display: path.into(),
             card: None,
+        }
+    }
+
+    #[test]
+    fn dormant_rows_use_sanitized_card_areas() {
+        for (area, expected) in [
+            (Some("tools"), Some("tools")),
+            (None, None),
+            (Some("tools\u{1b}[31m"), Some("tools[31m")),
+            (Some(" tools "), Some("tools")),
+            (Some(" \t "), None),
+        ] {
+            let mut project = candidate("/alpha");
+            project.card = area.map(|area| crate::para::Card {
+                slug: "alpha".into(),
+                title: None,
+                area: area.into(),
+                status: crate::para::CardStatus::Active,
+                repo_path: project.path.clone(),
+            });
+            let rows = assemble(&HashMap::new(), &[], &[], &[], &[project], &[], None);
+
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, Kind::Dormant);
+            assert_eq!(rows[0].area.as_deref(), expected);
         }
     }
 
@@ -787,6 +821,7 @@ mod tests {
                 disambiguator: None,
                 number: None,
             }),
+            area: None,
             kind: Kind::Open {
                 workspace_id: "w1".into(),
                 state: AgentState::Idle,
