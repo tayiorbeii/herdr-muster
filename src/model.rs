@@ -511,6 +511,7 @@ mod tests {
         Candidate {
             path: PathBuf::from(path),
             display: path.into(),
+            card: None,
         }
     }
 
