@@ -160,8 +160,14 @@ where
         raw.push(expand_tilde(p));
     }
     let kept_cards: Vec<_> = if let Some(dir) = cfg.para_cards_path() {
+        // Skip reading the cards directory when the refresh is already stale.
+        checkpoint();
+        if cancelled(cancellation) {
+            return None;
+        }
         // Card loading warnings are currently discarded.
         let (cards, _) = crate::para::load_cards(&dir);
+        checkpoint();
         if cancelled(cancellation) {
             return None;
         }
@@ -302,6 +308,8 @@ mod tests {
     #[test]
     fn gather_includes_plain_card_directories_between_paths_and_roots() {
         let tmp = tempfile::tempdir().unwrap();
+        let recent = tmp.path().join("delta");
+        fs::create_dir(&recent).unwrap();
         let explicit = tmp.path().join("alpha");
         let plain = tmp.path().join("beta");
         let root = tmp.path().join("projects");
@@ -316,14 +324,20 @@ mod tests {
             ..card_config(tmp.path())
         };
 
-        let got = gather(&cfg, &[], &AtomicBool::new(false)).unwrap();
+        let got = gather_with_recent(
+            &cfg,
+            &[],
+            std::slice::from_ref(&recent),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
 
         let paths: Vec<_> = got.iter().map(|candidate| candidate.path.clone()).collect();
         assert_eq!(
             paths,
-            [explicit, plain, repo].map(|dir| fs::canonicalize(dir).unwrap())
+            [recent, explicit, plain, repo].map(|dir| fs::canonicalize(dir).unwrap())
         );
-        assert_eq!(got[1].card.as_ref().unwrap().slug, "beta");
+        assert_eq!(got[2].card.as_ref().unwrap().slug, "beta");
     }
 
     #[test]
@@ -453,7 +467,15 @@ mod tests {
         let link = tmp.path().join("beta");
         fs::create_dir(&real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        write_card(&tmp.path().join("a.md"), "alpha", "active", &link);
+        fs::write(
+            tmp.path().join("a.md"),
+            format!(
+                "---\nslug: alpha\ntitle: Alpha\narea: tools\nrepo_path: '{}'\n---\n",
+                link.display()
+            ),
+        )
+        .unwrap();
+        write_card(&tmp.path().join("b.md"), "gamma", "active", &real);
         let cfg = Config {
             paths: vec![real.display().to_string()],
             ..card_config(tmp.path())
@@ -462,8 +484,17 @@ mod tests {
         let got = gather(&cfg, &[], &AtomicBool::new(false)).unwrap();
 
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].path, fs::canonicalize(real).unwrap());
-        assert_eq!(got[0].card.as_ref().unwrap().repo_path, link);
+        assert_eq!(got[0].path, fs::canonicalize(&real).unwrap());
+        assert_eq!(
+            got[0].card,
+            Some(Card {
+                slug: "alpha".into(),
+                title: Some("Alpha".into()),
+                area: "tools".into(),
+                status: CardStatus::Other(String::new()),
+                repo_path: link,
+            })
+        );
     }
 
     #[test]
@@ -477,6 +508,79 @@ mod tests {
             gather(&card_config(tmp.path()), &[], &AtomicBool::new(true)),
             None
         );
+    }
+
+    fn gather_counting_checkpoints(
+        cfg: &Config,
+        cancel_at: usize,
+    ) -> (Option<Vec<Candidate>>, usize) {
+        let cancellation = AtomicBool::new(false);
+        let mut checkpoints = 0;
+        let result = gather_with_checkpoint(cfg, &[], &[], &cancellation, &mut || {
+            checkpoints += 1;
+            if checkpoints == cancel_at {
+                cancellation.store(true, Ordering::Relaxed);
+            }
+        });
+        (result, checkpoints)
+    }
+
+    #[test]
+    fn gather_stops_before_reading_cards_when_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("alpha");
+        fs::create_dir(&dir).unwrap();
+        write_card(&tmp.path().join("a.md"), "alpha", "active", &dir);
+
+        // Checkpoint 1 is before loading; 2 would be after loading.
+        assert_eq!(
+            gather_counting_checkpoints(&card_config(tmp.path()), 1),
+            (None, 1)
+        );
+    }
+
+    #[test]
+    fn gather_stops_right_after_reading_cards_when_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("alpha");
+        fs::create_dir(&dir).unwrap();
+        // Only archived cards, so no per-card checkpoint can catch it.
+        write_card(&tmp.path().join("a.md"), "alpha", "archived", &dir);
+
+        assert_eq!(
+            gather_counting_checkpoints(&card_config(tmp.path()), 2),
+            (None, 2)
+        );
+    }
+
+    #[test]
+    fn gather_stops_between_card_paths_when_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["alpha", "beta"] {
+            let dir = tmp.path().join(name);
+            fs::create_dir(&dir).unwrap();
+            write_card(&tmp.path().join(format!("{name}.md")), name, "active", &dir);
+        }
+
+        // 1 before loading, 2 after loading, 3 at the first card path.
+        assert_eq!(
+            gather_counting_checkpoints(&card_config(tmp.path()), 3),
+            (None, 3)
+        );
+    }
+
+    #[test]
+    fn finalize_stops_while_indexing_cards_when_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let card = Card {
+            slug: "alpha".into(),
+            title: None,
+            area: "tools".into(),
+            status: CardStatus::Active,
+            repo_path: tmp.path().to_path_buf(),
+        };
+
+        assert_eq!(finalize(Vec::new(), &[card], &AtomicBool::new(true)), None);
     }
 
     #[test]
