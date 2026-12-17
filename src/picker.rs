@@ -2188,6 +2188,86 @@ mod tests {
     }
 
     #[test]
+    fn area_headers_use_their_styles_and_fit_narrow_widths() {
+        let label = Style::default().fg(SKY).add_modifier(Modifier::BOLD);
+        let name = Style::default().fg(FG).add_modifier(Modifier::BOLD);
+
+        assert_eq!(
+            area_header_item(Some("tools"), 100),
+            ListItem::new(Line::from(vec![
+                Span::styled("  ↳ AREA · ", label),
+                Span::styled("tools", name),
+            ]))
+        );
+        assert_eq!(
+            area_header_item(None, 100),
+            ListItem::new(Line::from(vec![Span::styled("  ↳ NO AREA", label)]))
+        );
+        for width in [4, 12, 16] {
+            let long = area_header_item(Some("a-very-long-area-name"), width);
+            assert!(long.width() <= width, "{width}: {long:?}");
+            assert!(area_header_item(None, width).width() <= width);
+        }
+    }
+
+    #[test]
+    fn every_row_kind_matches_its_area_name() {
+        let mut rows = vec![
+            open("alpha", "~/alpha", "/alpha", &[]),
+            tab_row("alpha-tab", "alpha", "alpha:t1", "~/alpha"),
+            pane_row("alpha-pane", "alpha", "alpha:p1", "~/alpha"),
+            project("alpha-1", "~/alpha-1", "/alpha-1"),
+            project("alpha-2", "~/alpha-2", "/alpha-2"),
+        ];
+        for row in &mut rows[..4] {
+            row.area = Some("quokka".into());
+        }
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        let mut found = filter(&rows, "quokka", &mut matcher);
+        found.sort_unstable();
+        assert_eq!(found, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn query_keeps_the_strongest_match_group_first_even_with_a_weak_member() {
+        // The weak member pulls the tools average below work's single match,
+        // so only ordering by each group's best match puts tools first.
+        let rows = [
+            project_in_area("xaxlxpxhxa", "tools"),
+            project_in_area("a-l-p-h-a", "work"),
+            project_in_area("alpha", "tools"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "alpha", &mut matcher), [2, 0, 1]);
+    }
+
+    #[test]
+    fn mouse_clicks_on_area_headers_are_ignored_in_the_rendered_list() {
+        let rows = [
+            project_in_area("alpha-1", "work"),
+            project("alpha-2", "~/alpha-2", "/alpha-2"),
+            project_in_area("alpha-3", "tools"),
+            project_in_area("alpha-4", "tools"),
+        ];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+        let filtered = filter(&rows, "", &mut matcher);
+        assert_eq!(filtered, [2, 3, 0, 1]);
+
+        let (_, selected_position, row_positions) = build(&rows, &filtered, 2, 100);
+        assert_eq!(selected_position, 5);
+        assert_eq!(row_positions[selected_position], Some(2));
+
+        let area = Rect::new(0, 10, 40, 4);
+        assert_eq!(mouse_row_index(0, 10, area, 3, &row_positions), Some(1));
+        assert_eq!(mouse_row_index(0, 11, area, 3, &row_positions), None);
+        assert_eq!(mouse_row_index(0, 12, area, 3, &row_positions), Some(2));
+        assert_eq!(rows[filtered[2]].name, "alpha-1");
+        assert_eq!(mouse_row_index(0, 13, area, 3, &row_positions), None);
+    }
+
+    #[test]
     fn mouse_click_maps_visible_list_rows_and_ignores_headers_and_bounds() {
         assert!(is_left_click(MouseEventKind::Down(MouseButton::Left)));
         assert!(is_left_click(MouseEventKind::Up(MouseButton::Left)));
