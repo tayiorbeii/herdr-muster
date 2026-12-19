@@ -114,7 +114,11 @@ pub fn load_cards(dir: &Path) -> (Vec<Card>, Vec<String>) {
             Ok(entry) => {
                 let name = entry.file_name();
                 let display_name = name.to_string_lossy();
-                if display_name.ends_with(".md") && !display_name.starts_with('.') {
+                // Leading underscores mark templates and other non-card files.
+                if display_name.ends_with(".md")
+                    && !display_name.starts_with('.')
+                    && !display_name.starts_with('_')
+                {
                     files.push((name, entry.path()));
                 }
             }
@@ -322,6 +326,25 @@ mod tests {
     fn empty_card_directory_has_no_cards_or_warnings() {
         let directory = tempfile::tempdir().unwrap();
         assert_eq!(load_cards(directory.path()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn skips_underscore_prefixed_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("_template.md"), card_text("template", root)).unwrap();
+        fs::write(root.join("alpha.md"), card_text("alpha", root)).unwrap();
+
+        let (cards, warnings) = load_cards(root);
+
+        assert_eq!(
+            cards
+                .iter()
+                .map(|card| card.slug.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha"]
+        );
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
