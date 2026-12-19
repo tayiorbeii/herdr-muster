@@ -1523,6 +1523,15 @@ mod tests {
     }
 
     #[test]
+    fn titled_dormant_project_matches_a_basename_query() {
+        let path = "/tmp/x/paper-kite";
+        let rows = [project("Paper Kite", path, path)];
+        let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
+
+        assert_eq!(filter(&rows, "paper-kite", &mut matcher), [0]);
+    }
+
+    #[test]
     fn empty_query_groups_projects_by_area_in_source_order() {
         let rows = [
             project("alpha-2", "alpha-2", "/alpha-2"),

@@ -122,6 +122,7 @@ unless needed to disambiguate.
   count workspaces only, and Ctrl-N / Ctrl-X still apply to workspace/project
   rows only. Tab metadata is best-effort: a missing or failing `herdr tab list`
   leaves rows without tab context instead of failing the list.
+- Dormant PARA projects show their card title, with the directory name as a fallback.
 - Enter jumps to the selected project. The open group is sorted
   most-recently-used first with the switcher's own workspace last, so Enter
   on the top row fast-tracks you back to where you were before opening the
