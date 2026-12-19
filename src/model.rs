@@ -363,7 +363,15 @@ pub fn assemble(
             continue;
         }
         rows.push(Row {
-            name: display_name_for(&candidate.path),
+            name: candidate
+                .card
+                .as_ref()
+                .and_then(|card| card.title.as_deref())
+                .map(|title| crate::herdr::sanitize_text(title).trim().to_string())
+                // A title made only of zero-width characters would render as
+                // a blank name column; treat it as missing.
+                .filter(|title| unicode_width::UnicodeWidthStr::width(title.as_str()) > 0)
+                .unwrap_or_else(|| display_name_for(&candidate.path)),
             display: candidate.display.clone(),
             path: candidate.path.clone(),
             pane_names: Vec::new(),
@@ -547,6 +555,43 @@ mod tests {
             assert_eq!(rows[0].kind, Kind::Dormant);
             assert_eq!(rows[0].area.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn dormant_rows_use_sanitized_card_titles_or_the_basename() {
+        for (title, expected) in [
+            (Some(" Paper Kite "), "Paper Kite"),
+            (Some("Paper\u{1b} Kite\u{009b}"), "Paper Kite"),
+            (Some(""), "paper-kite"),
+            (Some(" \t "), "paper-kite"),
+            (Some(" \u{1b} "), "paper-kite"),
+            (Some("\u{200b}"), "paper-kite"),
+            (None, "paper-kite"),
+        ] {
+            let mut project = candidate("/tmp/x/paper-kite");
+            project.card = Some(crate::para::Card {
+                slug: "paper-kite".into(),
+                title: title.map(str::to_owned),
+                area: "Studio".into(),
+                status: crate::para::CardStatus::Active,
+                repo_path: project.path.clone(),
+            });
+            let rows = assemble(&HashMap::new(), &[], &[], &[], &[project], &[], None);
+
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, Kind::Dormant);
+            assert_eq!(rows[0].name, expected, "title: {title:?}");
+        }
+    }
+
+    #[test]
+    fn dormant_rows_without_cards_use_the_basename() {
+        let project = candidate("/tmp/x/paper-kite");
+        let rows = assemble(&HashMap::new(), &[], &[], &[], &[project], &[], None);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, Kind::Dormant);
+        assert_eq!(rows[0].name, "paper-kite");
     }
 
     fn pane(id: &str, workspace: &str, cwd: Option<&str>, agent: Option<&str>) -> Pane {
