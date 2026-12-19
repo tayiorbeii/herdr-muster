@@ -368,7 +368,9 @@ pub fn assemble(
                 .as_ref()
                 .and_then(|card| card.title.as_deref())
                 .map(|title| crate::herdr::sanitize_text(title).trim().to_string())
-                .filter(|title| !title.is_empty())
+                // A title made only of zero-width characters would render as
+                // a blank name column; treat it as missing.
+                .filter(|title| unicode_width::UnicodeWidthStr::width(title.as_str()) > 0)
                 .unwrap_or_else(|| display_name_for(&candidate.path)),
             display: candidate.display.clone(),
             path: candidate.path.clone(),
@@ -563,6 +565,7 @@ mod tests {
             (Some(""), "paper-kite"),
             (Some(" \t "), "paper-kite"),
             (Some(" \u{1b} "), "paper-kite"),
+            (Some("\u{200b}"), "paper-kite"),
             (None, "paper-kite"),
         ] {
             let mut project = candidate("/tmp/x/paper-kite");

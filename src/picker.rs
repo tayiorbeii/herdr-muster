@@ -333,7 +333,17 @@ impl SearchDocument {
                     push_unique(&mut fields, agent.clone());
                 }
             }
-            Kind::Dormant => {}
+            Kind::Dormant => {
+                // Dormant rows may be named by their card title, so keep the
+                // directory name searchable on its own (including anchored
+                // queries such as `^paper-kite$`).
+                if let Some(basename) = row.path.file_name() {
+                    let basename = crate::herdr::sanitize_text(&basename.to_string_lossy());
+                    if !basename.trim().is_empty() {
+                        push_unique(&mut fields, basename);
+                    }
+                }
+            }
         }
 
         SearchDocument(fields)
@@ -495,6 +505,32 @@ fn truncate_to_width(value: &str, max_width: usize) -> String {
     result
 }
 
+/// Like `truncate_to_width`, but drops text from the start so the end of the
+/// value (for a path, its directory name) stays visible.
+fn truncate_start_to_width(value: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if display_width(value) <= max_width {
+        return value.to_string();
+    }
+
+    let ellipsis = "…";
+    let content_width = max_width.saturating_sub(display_width(ellipsis));
+    let mut tail = Vec::new();
+    let mut used = 0;
+    for grapheme in UnicodeSegmentation::graphemes(value, true).rev() {
+        let width = display_width(grapheme);
+        if used + width > content_width {
+            break;
+        }
+        tail.push(grapheme);
+        used += width;
+    }
+    tail.reverse();
+    format!("{ellipsis}{}", tail.concat())
+}
+
 fn pad_to_width(value: &str, width: usize) -> String {
     let value = truncate_to_width(value, width);
     let padding = width.saturating_sub(display_width(&value));
@@ -620,6 +656,19 @@ fn body_spans(
     name_style: Style,
     path_style: Style,
 ) -> Vec<Span<'static>> {
+    body_spans_with(name, path, budget, name_style, path_style, false)
+}
+
+/// `keep_path_tail` truncates the path from the start instead of the end, so
+/// the directory name stays visible when two rows share a long path prefix.
+fn body_spans_with(
+    name: &str,
+    path: &str,
+    budget: usize,
+    name_style: Style,
+    path_style: Style,
+    keep_path_tail: bool,
+) -> Vec<Span<'static>> {
     if budget == 0 {
         return Vec::new();
     }
@@ -633,10 +682,12 @@ fn body_spans(
         Span::styled(pad_to_width(name, name_budget), name_style),
         Span::raw(" "),
     ];
-    spans.extend(context_spans(
-        &truncate_to_width(path, path_budget),
-        path_style,
-    ));
+    let path = if keep_path_tail {
+        truncate_start_to_width(path, path_budget)
+    } else {
+        truncate_to_width(path, path_budget)
+    };
+    spans.extend(context_spans(&path, path_style));
     spans
 }
 
@@ -796,12 +847,13 @@ fn row_line_with_relation(
                 Style::default()
             };
             let mut spans = vec![Span::styled(glyph, glyph_style)];
-            spans.extend(body_spans(
+            spans.extend(body_spans_with(
                 &row.name,
                 &row.display,
                 body_budget,
                 Style::default().fg(if related { SKY } else { FG }),
                 Style::default().fg(if related { SAPPHIRE } else { PATH_COLOR }),
+                true,
             ));
             Line::from(truncate_spans(spans, width))
         }
@@ -1529,6 +1581,48 @@ mod tests {
         let mut matcher = Matcher::new(NucleoConfig::DEFAULT);
 
         assert_eq!(filter(&rows, "paper-kite", &mut matcher), [0]);
+        assert_eq!(filter(&rows, "^paper-kite$", &mut matcher), [0]);
+    }
+
+    #[test]
+    fn dormant_rows_with_the_same_title_keep_their_directory_names_visible() {
+        let prefix = "/tmp/a-very-long-shared-parent-directory/another-long-level";
+        let first = format!("{prefix}/paper-kite");
+        let second = format!("{prefix}/paper-kite-old");
+        let rows = [
+            project("Paper Kite", &first, &first),
+            project("Paper Kite", &second, &second),
+        ];
+        let text = |row: &Row| -> String {
+            row_line(row, 60, None)
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+
+        let first_line = text(&rows[0]);
+        let second_line = text(&rows[1]);
+        assert!(display_width(&first_line) <= 60);
+        assert!(first_line.ends_with("/paper-kite"), "{first_line}");
+        assert!(
+            second_line.trim_end().ends_with("/paper-kite-old"),
+            "{second_line}"
+        );
+        assert_ne!(first_line, second_line);
+    }
+
+    #[test]
+    fn start_truncation_keeps_the_tail() {
+        assert_eq!(
+            truncate_start_to_width("/tmp/x/paper-kite", 40),
+            "/tmp/x/paper-kite"
+        );
+        assert_eq!(
+            truncate_start_to_width("/tmp/x/paper-kite", 11),
+            "…paper-kite"
+        );
+        assert_eq!(truncate_start_to_width("/tmp/x/paper-kite", 0), "");
     }
 
     #[test]
