@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "Muster panes",
+  "overlay": { "kind": "popup", "at": "top", "offset": 50, "width": 720, "height": 0.85, "props": { "mode": "panes" } },
+  "palette": [{ "title": "Muster: jump to a pane", "command": "mod.open", "args": { "name": "muster-panes" }, "words": "find terminal agent focus" }]
+}

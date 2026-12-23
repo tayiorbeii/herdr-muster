@@ -1,0 +1,6 @@
+{
+  "paths": ["~/notes"],
+  "roots": ["~/code"],
+  "use_zoxide": true,
+  "para_cards_dir": "~/para/sub-areas"
+}
