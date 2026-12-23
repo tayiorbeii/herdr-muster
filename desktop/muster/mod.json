@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "Muster",
+  "overlay": { "kind": "popup", "at": "top", "offset": 50, "width": 720, "height": 0.85 },
+  "palette": [{ "title": "Muster: go to a space or project", "command": "mod.open", "args": { "name": "muster" }, "words": "switch workspace tab pane open folder" }]
+}
