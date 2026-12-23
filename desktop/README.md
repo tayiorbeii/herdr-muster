@@ -70,7 +70,8 @@ Optional, in `~/.config/herdr-app/muster.json`; see
 - `roots`: folders whose immediate children are listed if they are git repos.
 - `use_zoxide`: also list git repos zoxide knows. On by default.
 - `para_cards_dir`: a folder of PARA Sub-Area cards. Projects with a card get its
-  title and are grouped by Area.
+  title and are grouped by Area. It must be inside your home folder: Desktop does
+  not let mods read other folders.
 
 Muster remembers which space belongs to which project, and recent projects, in
 Desktop's own shared store under `muster.state`.

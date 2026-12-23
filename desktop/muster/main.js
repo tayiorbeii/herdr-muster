@@ -104,7 +104,10 @@ export default class Muster extends View {
           read: readTextFile,
         });
         cards = loaded.cards;
-        if (loaded.warnings.length) this.warnings = [...this.warnings, `Cards skipped: ${loaded.warnings.length}`];
+        if (loaded.warnings.length) {
+          const more = loaded.warnings.length - 1;
+          this.warnings = [...this.warnings, `Project cards: ${loaded.warnings[0]}${more ? ` (and ${more} more)` : ""}`];
+        }
       }
       const local = spaces().filter((space) => space.machine === null);
       const found = await gather({
@@ -287,14 +290,13 @@ export default class Muster extends View {
       .text_size(area ? 10.5 : 11).font_semibold().text_color(t.dim).child(title);
   }
 
-  row(t, line, selected, items) {
-    const { row, index, digit } = line;
+  row(t, line, selected) {
+    const { row, digit } = line;
     const label = row.kind === "open" ? row.space?.hint : row.space && [row.space.label, row.space.hint].filter(Boolean).join(" · ");
     const extra = row.kind === "open" ? row.tabNames.join(", ") : "";
     return h_flex().id(`muster-${rowKey(row)}`).h(HEIGHTS.row).mx(4).px(8).gap(8).items_center().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.hover))
       .hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => this.go(items[index], cx))
       .child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(digit ?? row.number ?? ""))
       .child(this.glyph(t, row.status))
       .child(div().flex_none().max_w(280).truncate().text_color(t.foreground).when(row.here, (el) => el.font_semibold()).child(row.name))
@@ -303,12 +305,11 @@ export default class Muster extends View {
       .when(Boolean(row.agent), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(row.agent)));
   }
 
-  pane(t, line, selected, items) {
-    const { entry, index } = line;
+  pane(t, line, selected) {
+    const { entry } = line;
     return h_flex().id(`muster-pane-${entry.id}`).h(HEIGHTS.pane).mx(4).px(8).gap(8).items_center().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.hover))
       .hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => this.go(items[index], cx))
       .child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(entry.number ?? ""))
       .child(this.glyph(t, entry.status))
       .child(v_flex().flex_1().min_w(0)
@@ -316,10 +317,10 @@ export default class Muster extends View {
         .child(div().truncate().text_size(11).text_color(t.dim).child(secondary(entry, home()))));
   }
 
-  line(t, line, selected, items) {
+  line(t, line, selected) {
     if (line.type === "section") return this.heading(t, line.title, false);
     if (line.type === "area") return this.heading(t, line.title, true);
-    return line.type === "pane" ? this.pane(t, line, line.index === selected, items) : this.row(t, line, line.index === selected, items);
+    return line.type === "pane" ? this.pane(t, line, line.index === selected) : this.row(t, line, line.index === selected);
   }
 
   footer(t, item) {
@@ -360,7 +361,9 @@ export default class Muster extends View {
       .child(lines.length
         ? v_flex().h(Math.min(LIST_HEIGHT, total)).min_h(0).mb(6).child(
           v_virtual_list("muster-list", lines.length, sizes, lineKey,
-            (range) => lines.slice(range.start, range.end).map((line) => this.line(t, line, index, items))).track_scroll(this.scroll))
+            (range) => lines.slice(range.start, range.end).map((line) => this.line(t, line, index)))
+            .track_scroll(this.scroll)
+            .on_item_click((key, cx) => this.go(items.find((item) => this.keyOf(item) === key), cx)))
         : div().px(16).py(14).text_color(t.dim).child(this.panesOnly
           ? (this.query ? "No matching panes" : "No panes open")
           : emptyMessage({ query: this.query, loading: this.loading, zoxide: this.zoxide, warnings: this.warnings })))
