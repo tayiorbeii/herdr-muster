@@ -145,17 +145,19 @@ test("child rows search and group by their parent space label and disambiguator"
   assert.deepEqual(filterRows(rows, "build").rows, [first, second, third, fourth]);
 });
 
-test("tab and pane rows match their own ids, including a pane's tab id", () => {
+test("tab and pane rows match their live numbers and never their random ids", () => {
   const open = row("open", "switchboard");
-  const tab = row("tab", "build logs", { id: "tab-a", tabId: "tab-a" });
-  const pane = row("pane", "editor", { id: "pane-a", tabId: "tab-a" });
+  const tab = row("tab", "build logs", { id: "tab-a", tabId: "tab-a", number: "1.2" });
+  const pane = row("pane", "editor", { id: "pane-a", tabId: "tab-a", number: "1.2.3" });
   const project = row("project", "Other App");
   const rows = [project, pane, tab, open];
   assert.deepEqual(filterRows(rows, "").rows, [open, tab, pane, project]);
   assert.deepEqual(filterRows(rows, "build logs").rows, [tab]);
   assert.deepEqual(filterRows(rows, "editor").rows, [pane]);
-  assert.deepEqual(filterRows(rows, "^tab-a$").rows, [tab, pane]);
-  assert.deepEqual(filterRows(rows, "^pane-a$").rows, [pane]);
+  assert.deepEqual(filterRows(rows, "^1.2$").rows, [tab]);
+  assert.deepEqual(filterRows(rows, "1.2.3").rows, [pane]);
+  assert.deepEqual(filterRows(rows, "^tab-a$").rows, []);
+  assert.deepEqual(filterRows(rows, "^pane-a$").rows, []);
 });
 
 test("section navigation selects the first row, skips empty sections and wraps in both directions", () => {

@@ -20,10 +20,8 @@ export function searchFields(row) {
   if (row.kind === "project") {
     if (row.path && row.path !== "/") fields.push(clean(basename(row.path)));
   } else {
-    fields.push(row.path);
-    if (row.kind !== "open") fields.push(row.id);
-    if (row.kind === "pane") fields.push(row.tabId);
-    fields.push(row.status, row.agent);
+    // Herdr's ids are random letters and digits, so searching them would match by accident.
+    fields.push(row.path, row.number, row.status, row.agent);
     if (row.kind === "open") fields.push(...row.paneNames);
   }
   return [...new Set(fields.filter(Boolean))];

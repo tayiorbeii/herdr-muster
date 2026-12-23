@@ -1,5 +1,6 @@
+import { paneName, paneNumbers } from "./labels.js";
 import { bestScore, parseQuery } from "./match.js";
-import { basename, clean, collapseHome, compare } from "./text.js";
+import { basename, clean, collapseHome } from "./text.js";
 
 export function paneEntries({ spaces, panes }) {
   const tabs = new Map();
@@ -7,6 +8,7 @@ export function paneEntries({ spaces, panes }) {
     for (const tab of space.tabs) tabs.set(tab.id, { space, tab });
   }
 
+  const numbers = paneNumbers({ spaces, panes });
   const entries = [];
   for (const pane of panes) {
     const parent = tabs.get(pane.tab);
@@ -14,12 +16,15 @@ export function paneEntries({ spaces, panes }) {
     const { space, tab } = parent;
     entries.push({
       id: pane.pane,
+      number: numbers.get(pane.pane),
+      spaceIndex: space.index,
       spaceId: space.id,
       spaceLabel: clean(space.name),
       tabId: tab.id,
       tabLabel: tab.named ? clean(tab.name) || null : null,
+      tabIndex: tab.index,
       cwd: clean(pane.cwd) || null,
-      name: clean(pane.name) || null,
+      name: paneName(pane) || null,
       title: clean(pane.title),
       agent: pane.program?.agent ? clean(pane.program.name) || null : null,
       app: clean(pane.app) || null,
@@ -28,18 +33,29 @@ export function paneEntries({ spaces, panes }) {
       focused: pane.focused,
     });
   }
-  return entries.sort((a, b) => compare(a.id, b.id));
+  // Herdr's order: ids are random, so sorting by them would shuffle equal matches.
+  return entries.sort((a, b) => a.spaceIndex - b.spaceIndex || a.tabIndex - b.tabIndex);
+}
+
+export function shortId(e) {
+  return Array.from(clean(e.id)).slice(-8).join("");
 }
 
 export function entryFields(e) {
   return [...new Set([
-    e.id, e.spaceId, e.spaceLabel, e.tabId, e.tabLabel, e.cwd, e.name, e.title,
+    e.number, e.spaceLabel, e.tabLabel, e.cwd, e.name, e.title,
     e.agent, e.app, e.status, e.machine, e.focused ? "focused" : "",
   ].filter(Boolean))];
 }
 
 function asciiFold(text) {
   return text.replace(/[A-Z]/g, (char) => char.toLowerCase());
+}
+
+// The short id is random, so it only matches as typed, never letter by letter.
+function idMatch(entry, foldedQuery) {
+  const text = foldedQuery.trim();
+  return text.length >= 3 && asciiFold(shortId(entry)).includes(text);
 }
 
 const STATUS = new Map([["blocked", 3], ["working", 2], ["done", 1]]);
@@ -51,7 +67,7 @@ export function filterEntries(entries, query, { recent, current }) {
   const matches = [];
   for (const entry of entries) {
     const fields = query ? entryFields(entry) : [];
-    const score = bestScore(pattern, fields);
+    const score = bestScore(pattern, fields) ?? (idMatch(entry, foldedQuery) ? 0 : null);
     if (score === null) continue;
     const exact = Boolean(query) && fields.some((field) =>
       field.length === query.length && asciiFold(field) === foldedQuery);
@@ -65,18 +81,18 @@ export function filterEntries(entries, query, { recent, current }) {
   }
   return matches.sort((a, b) =>
     b.exact - a.exact || b.score - a.score || a.recency - b.recency ||
-    b.proximity - a.proximity || b.status - a.status || compare(a.entry.id, b.entry.id)
+    b.proximity - a.proximity || b.status - a.status
   ).map(({ entry }) => entry);
 }
 
 export function primary(e) {
-  const short = Array.from(clean(e.id)).slice(-8).join("");
-  const base = e.name || e.title || (e.cwd && /[^/]/.test(e.cwd) ? basename(e.cwd) : short);
+  const short = shortId(e);
+  const base = e.name || (e.cwd && /[^/]/.test(e.cwd) ? basename(e.cwd) : short);
   return `${base} [${short}]`;
 }
 
 export function secondary(e, home) {
-  const place = [e.spaceLabel, e.tabLabel || e.tabId].filter(Boolean).join("/");
+  const place = [e.spaceLabel, e.tabLabel || (e.tabIndex != null && `tab ${e.tabIndex}`)].filter(Boolean).join("/");
   return [e.cwd && collapseHome(e.cwd, home), e.machine, place, e.agent, e.status, e.app]
     .filter(Boolean).join(" · ");
 }

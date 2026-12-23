@@ -4,7 +4,9 @@ import { checkTarget, entryFields, filterEntries, paneEntries, primary, secondar
 
 const home = "/home/sam";
 const tab = (id, name = null) => ({ id, name: name ?? "1", named: name !== null });
-const space = (id, tabs, props = {}) => ({ id, name: id, tabs, machine: null, ...props });
+const space = (id, tabs, props = {}) => ({
+  id, name: id, index: 1, machine: null, tabs: tabs.map((tab, i) => ({ ...tab, index: i + 1 })), ...props,
+});
 const pane = (id, props = {}) => ({
   pane: id, tab: "tab-a", cwd: `${home}/orbit-api`, name: "editor",
   title: "build logs", status: "working", app: "Orbit Editor",
@@ -21,12 +23,12 @@ test("entries have all desktop metadata and display the last eight id characters
   const spaces = [space("space-a", [tab("tab-a", "alpha notes")], { name: "orbit-api", machine: "orbit-box" })];
   const [entry] = entriesFor([pane("pane-123456789", { focused: true })], spaces);
   assert.deepEqual(entry, {
-    id: "pane-123456789", spaceId: "space-a", spaceLabel: "orbit-api", tabId: "tab-a",
-    tabLabel: "alpha notes", cwd: "/home/sam/orbit-api", name: "editor", title: "build logs",
+    id: "pane-123456789", number: "1.1.1", spaceIndex: 1, spaceId: "space-a", spaceLabel: "orbit-api", tabId: "tab-a",
+    tabLabel: "alpha notes", tabIndex: 1, cwd: "/home/sam/orbit-api", name: "editor", title: "build logs",
     agent: "Orbit Agent", app: "Orbit Editor", status: "working", machine: "orbit-box", focused: true,
   });
   assert.deepEqual(entryFields(entry), [
-    "pane-123456789", "space-a", "orbit-api", "tab-a", "alpha notes", "/home/sam/orbit-api",
+    "1.1.1", "orbit-api", "alpha notes", "/home/sam/orbit-api",
     "editor", "build logs", "Orbit Agent", "Orbit Editor", "working", "orbit-box", "focused",
   ]);
   assert.equal(primary(entry), "editor [23456789]");
@@ -35,21 +37,21 @@ test("entries have all desktop metadata and display the last eight id characters
   assert.equal(nonAgent.agent, null);
 });
 
-test("duplicate directories keep distinct pane identities and ties sort by id", () => {
+test("duplicate directories keep distinct pane identities and ties keep Herdr's order", () => {
   const a = pane("pane-a");
   const b = pane("pane-b");
   const first = entriesFor([b, a]);
   const second = entriesFor([a, b]);
   assert.equal(first[0].cwd, first[1].cwd);
   assert.notEqual(first[0].id, first[1].id);
-  assert.deepEqual(first, second);
-  assert.deepEqual(ids(filter([...first].reverse(), "editor")), ["pane-a", "pane-b"]);
+  assert.deepEqual(ids(filter(first, "editor")), ["pane-b", "pane-a"]);
+  assert.deepEqual(ids(filter(second, "editor")), ["pane-a", "pane-b"]);
 });
 
 test("search results keep their pane identity across fresh snapshots and recency changes", () => {
   const a = pane("pane-a");
   const b = pane("pane-b");
-  const before = filter(entriesFor([b, a]), "editor");
+  const before = filter(entriesFor([a, b]), "editor");
   const selectedId = before[1].id;
   const after = filter(entriesFor([a, pane("pane-b", { title: "status" })]), "editor", { recent: ["pane-b"] });
   assert.equal(after.findIndex((entry) => entry.id === selectedId), 0);
@@ -62,12 +64,13 @@ test("desktop snapshots skip mod panes and require a parent tab", () => {
   assert.deepEqual(entriesFor([]), []);
 });
 
-test("large snapshots can search pane ids and supplied app names", () => {
-  const panes = Array.from({ length: 5000 }, (_, i) => pane(`pane-${i}`));
+test("large snapshots can search live numbers, shown ids and supplied app names", () => {
+  const panes = Array.from({ length: 5000 }, (_, i) => pane(`pane-${String(i).padStart(8, "0")}`));
   panes[4999].app = "Alpha Viewer";
   const entries = entriesFor(panes);
-  assert.deepEqual(ids(filter(entries, "^pane-4999$")), ["pane-4999"]);
-  assert.deepEqual(ids(filter(entries, "^alpha\\ viewer$")), ["pane-4999"]);
+  assert.deepEqual(ids(filter(entries, "^1.1.5000$")), ["pane-00004999"]);
+  assert.deepEqual(ids(filter(entries, "00004999")), ["pane-00004999"]);
+  assert.deepEqual(ids(filter(entries, "^alpha\\ viewer$")), ["pane-00004999"]);
   assert.deepEqual(filter(entries, "^missing-app$"), []);
 });
 
@@ -84,7 +87,7 @@ test("exact matches outrank fuzzy score, which outranks recency, proximity and s
   assert.deepEqual(ids(filter([accented, sameCase], "élan")), ["literal", "accented"]);
 });
 
-test("empty query ranks by recency, then space and tab, then blocked/working/done and id", () => {
+test("empty query ranks by recency, then space and tab, then blocked/working/done, else Herdr's order", () => {
   const entry = (id, spaceId, tabId, status) => ({ id, spaceId, tabId, status });
   const entries = [
     entry("d-idle", "a", "main", "idle"), entry("high-tab", "b", "main", "blocked"),
@@ -95,7 +98,7 @@ test("empty query ranks by recency, then space and tab, then blocked/working/don
   ];
   const options = { recent: ["recent-first", "recent-second"], current: { spaceId: "a", tabId: "main" } };
   assert.deepEqual(ids(filter(entries, "", options)), [
-    "recent-first", "recent-second", "d-blocked", "d-working", "d-done", "a-unknown", "d-idle", "same-space", "high-tab", "far",
+    "recent-first", "recent-second", "d-blocked", "d-working", "d-done", "d-idle", "a-unknown", "same-space", "high-tab", "far",
   ]);
 });
 
@@ -157,21 +160,24 @@ test("panes share labels within a tab, and duplicate labels preserve pane identi
   assert.equal(new Set(rows.map(primary)).size, 3);
 });
 
-test("tab label and id are searchable without replacing the pane name or joining fields", () => {
+test("tab label is searchable, and random ids are not, without replacing the pane name or joining fields", () => {
   const [entry] = entriesFor([pane("pane-a", { title: "beta" })], [space("space-a", [tab("tab-a", "alpha")])]);
-  for (const query of ["^alpha$", "^tab-a$", "^editor$"]) {
+  for (const query of ["^alpha$", "^editor$"]) {
     assert.deepEqual(filter([entry], query), [entry]);
   }
   assert.equal(primary(entry), "editor [pane-a]");
+  assert.deepEqual(filter([entry], "tab-a"), []);
+  assert.deepEqual(filter([entry], "pne"), []);
+  assert.deepEqual(filter([entry], "ane-a"), [entry]);
   assert.deepEqual(filter([entry], "alphabeta"), []);
   assert.deepEqual(filter([entry], "alpha beta"), []);
 });
 
-test("secondary uses tab label then tab id, and omits absent context", () => {
+test("secondary uses tab label then tab number, and omits absent context", () => {
   const [entry] = entriesFor([pane("pane-a", { cwd: null, app: null, program: null, status: null })]);
   assert.equal(secondary({ ...entry, tabLabel: "alpha logs" }, home), "orbit-api/alpha logs");
-  assert.equal(secondary(entry, home), "orbit-api/tab-a");
-  assert.equal(secondary({ ...entry, tabId: null }, home), "orbit-api");
+  assert.equal(secondary(entry, home), "orbit-api/tab 1");
+  assert.equal(secondary({ ...entry, tabIndex: null }, home), "orbit-api");
 });
 
 test("duplicate pane names are distinguishable with short ids and tab labels", () => {
@@ -181,15 +187,16 @@ test("duplicate pane names are distinguishable with short ids and tab labels", (
   assert.notEqual(secondary(a, home), secondary(b, home));
 });
 
-test("unnamed pane primary falls back to title, folder, then short id, and still matches its tab", () => {
+test("unnamed pane primary falls back to the header name, folder, then short id, and still matches its tab", () => {
   const spaces = [space("space-a", [tab("tab-a", "alpha logs")])];
   const rows = entriesFor([
-    pane("pane-a", { name: "" }),
-    pane("pane-b", { name: null, title: "" }),
-    pane("pane-c", { name: null, title: "", cwd: null }),
+    pane("pane-a", { name: "", program: null }),
+    pane("pane-b", { name: null, title: "", program: null }),
+    pane("pane-c", { name: null, title: "", cwd: null, program: null }),
+    pane("pane-d", { name: null }),
   ], spaces);
-  assert.deepEqual(ids(filter(rows, "alpha logs")), ["pane-a", "pane-b", "pane-c"]);
-  assert.deepEqual(rows.map(primary), ["build logs [pane-a]", "orbit-api [pane-b]", "pane-c [pane-c]"]);
+  assert.deepEqual(ids(filter(rows, "alpha logs")), ["pane-a", "pane-b", "pane-c", "pane-d"]);
+  assert.deepEqual(rows.map(primary), ["build logs [pane-a]", "orbit-api [pane-b]", "pane-c [pane-c]", "Orbit Agent [pane-d]"]);
 });
 
 test("refreshed tab labels replace old labels without changing pane identity", () => {
@@ -205,4 +212,12 @@ test("refreshed tab labels replace old labels without changing pane identity", (
   assert.equal(unnamed[1].tabLabel, null);
   assert.deepEqual(filter(unnamed, "alpha logs"), []);
   assert.deepEqual(ids(filter(unnamed, "^focused$")), [selectedId]);
+});
+
+test("names and numbers follow a rename and a closed neighbour, while the id stays put", () => {
+  const before = entriesFor([pane("pane-a"), pane("pane-b", { name: "logs" })]);
+  const after = entriesFor([pane("pane-b", { name: "build output" })]);
+  assert.deepEqual([before[1].id, before[1].number, before[1].name], ["pane-b", "1.1.2", "logs"]);
+  assert.deepEqual([after[0].id, after[0].number, after[0].name], ["pane-b", "1.1.1", "build output"]);
+  assert.equal(checkTarget(before[1], { spaces: defaultSpaces, panes: [pane("pane-b")] }), "ok");
 });
