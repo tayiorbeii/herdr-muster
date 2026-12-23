@@ -239,6 +239,15 @@ export default class Muster extends View {
     this.select(items, index + 1 < items.length ? index + 1 : index - 1, cx);
   }
 
+  /** Herdr's own prompt does the renaming, so the name has one owner. */
+  rename(item) {
+    const kind = this.panesOnly ? "pane" : item?.kind;
+    if (!item || kind === "project") return;
+    this.leave();
+    if (kind === "pane") run("pane.rename", { pane: item.id });
+    else run(kind === "tab" ? "tab.rename" : "space.rename", { id: item.id });
+  }
+
   isLocal(row) {
     return spaces().find((space) => space.id === row.spaceId)?.machine === null;
   }
@@ -250,6 +259,7 @@ export default class Muster extends View {
     const { items, index, item } = now;
     if (key === "down") this.select(items, Math.min(index + 1, items.length - 1), cx);
     else if (key === "up" || (control && key === "p")) this.select(items, Math.max(index - 1, 0), cx);
+    else if (control && key === "r") this.rename(item);
     else if (this.panesOnly) return;
     else if (control && key === "n") {
       if (item?.path && (item.kind === "project" || (item.kind === "open" && this.isLocal(item)))) this.create(item.path, cx, true);
@@ -273,7 +283,7 @@ export default class Muster extends View {
   }
 
   heading(t, title, area) {
-    return h_flex().h(HEIGHTS[area ? "area" : "section"]).px(area ? 40 : 12).items_end().pb(4)
+    return h_flex().h(HEIGHTS[area ? "area" : "section"]).px(area ? 56 : 12).items_end().pb(4)
       .text_size(area ? 10.5 : 11).font_semibold().text_color(t.dim).child(title);
   }
 
@@ -285,7 +295,7 @@ export default class Muster extends View {
       .when(selected, (el) => el.bg(t.hover))
       .hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => this.go(items[index], cx))
-      .child(div().w(12).flex_none().text_size(11).text_color(t.dim).child(digit ?? ""))
+      .child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(digit ?? row.number ?? ""))
       .child(this.glyph(t, row.status))
       .child(div().flex_none().max_w(280).truncate().text_color(t.foreground).when(row.here, (el) => el.font_semibold()).child(row.name))
       .when(Boolean(label), (el) => el.child(div().flex_none().max_w(180).truncate().text_size(11).text_color(t.muted).child(label)))
@@ -299,6 +309,7 @@ export default class Muster extends View {
       .when(selected, (el) => el.bg(t.hover))
       .hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => this.go(items[index], cx))
+      .child(div().w(36).flex_none().text_size(11).text_color(t.dim).child(entry.number ?? ""))
       .child(this.glyph(t, entry.status))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_color(t.foreground).when(entry.focused, (el) => el.font_semibold()).child(primary(entry)))
@@ -314,6 +325,7 @@ export default class Muster extends View {
   footer(t, item) {
     const keys = item ? [["↵", this.panesOnly ? "focus" : enterHint(item)]] : [];
     if (!this.panesOnly) keys.push(["tab", "next section"], ["⌥1-0", "open spaces"], ["⌃n", "new space"], ["⌃x", "close"]);
+    if (item && item.kind !== "project") keys.push(["⌃r", "rename"]);
     keys.push(["esc", "cancel"]);
     return h_flex().gap(14).px(12).py(8).border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
       .children(keys.map(([key, label]) => h_flex().gap(5).child(div().text_color(t.muted).child(key)).child(label)));

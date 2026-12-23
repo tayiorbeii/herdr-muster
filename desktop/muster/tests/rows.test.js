@@ -45,7 +45,7 @@ test("project rows use sanitized card titles or the basename", () => {
 
 test("projects without cards use the basename and keep their display and path", () => {
   assert.deepEqual(assemble({ projects: [project(other, { display: "~/other-app" })] }), [{
-    kind: "project", id: other, spaceId: null, tabId: null, name: "other-app", display: "~/other-app", path: other,
+    kind: "project", id: other, spaceId: null, tabId: null, name: "other-app", display: "~/other-app", number: null, path: other,
     paneNames: [], tabNames: [], space: null, area: null, status: null, agent: null, here: false,
   }]);
 });
@@ -218,7 +218,7 @@ test("tab labels are optional, sanitized and deduplicated in open context", () =
 
 test("named tab and pane rows retain focus IDs, and unnamed terminals contribute titles", () => {
   const rows = assemble({
-    spaces: [space("s1", "Alpha Notes", { folder: alpha, status: "working", tabs: [tab("t1", "Editor"), tab("t2", "Logs")] })],
+    spaces: [space("s1", "Alpha Notes", { folder: alpha, status: "working", tabs: [tab("t1", "Editor"), tab("t2", "Logs", { index: 2 })] })],
     panes: [
       pane("p1", "t1", { title: " Shell\u200b ", program: { agent: false, name: "Shell" } }),
       pane("p2", "t1", { name: "Edit", title: "Hidden Title", program }),
@@ -233,9 +233,9 @@ test("named tab and pane rows retain focus IDs, and unnamed terminals contribute
   assert.ok(rows.every((row) => row.here));
   assert.deepEqual(rows[0].paneNames, ["Shell"]);
   assert.equal(rows[0].agent, null);
-  assert.equal(rows[1].display, "~/alpha-notes · t1");
+  assert.equal(rows[1].display, "~/alpha-notes");
+  assert.deepEqual(rows.map((row) => row.number), [null, "1.1", "1.2", "1.1.2"]);
   assert.equal(rows[1].agent, "Test Agent");
-  assert.equal(rows[3].display, "~/alpha-notes · p2");
   assert.equal(rows[3].agent, "Test Agent");
 });
 

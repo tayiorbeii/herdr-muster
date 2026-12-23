@@ -1,3 +1,4 @@
+import { paneNumbers } from "./labels.js";
 import { basename, clean, collapseHome, compare } from "./text.js";
 
 const kinds = ["open", "tab", "pane", "project"];
@@ -60,6 +61,7 @@ function disambiguate(openRows, branches) {
 
 export function assembleRows({ spaces, panes, bound, projects, recent, originId, home, canon }) {
   const bindings = new Map(Object.entries(bound).map(([path, id]) => [id, path]));
+  const numbers = paneNumbers({ spaces, panes });
   const tabOwners = new Map();
   for (const space of spaces) {
     for (const tab of space.tabs) tabOwners.set(tab.id, space.id);
@@ -99,7 +101,8 @@ export function assembleRows({ spaces, panes, bound, projects, recent, originId,
         id: tab.id,
         tabId: tab.id,
         name,
-        display: `${display} · ${tab.id}`,
+        display,
+        number: `${space.index}.${tab.index}`,
         status: status(tab.status ?? space.status),
         agent: agent(spacePanes.find((pane) => pane.tab === tab.id && pane.program?.agent)),
       });
@@ -120,7 +123,8 @@ export function assembleRows({ spaces, panes, bound, projects, recent, originId,
         id: pane.pane,
         tabId: pane.tab,
         name,
-        display: `${display} · ${pane.pane}`,
+        display,
+        number: numbers.get(pane.pane) ?? null,
         status: status(pane.status),
         agent: agent(pane),
       });
@@ -133,6 +137,7 @@ export function assembleRows({ spaces, panes, bound, projects, recent, originId,
       tabId: null,
       name,
       display,
+      number: null,
       paneNames,
       tabNames: [...tabNames],
       status: status(space.status),
@@ -151,6 +156,7 @@ export function assembleRows({ spaces, panes, bound, projects, recent, originId,
       tabId: null,
       name: clean(title) || clean(basename(path)) || "project",
       display,
+      number: null,
       path,
       paneNames: [],
       tabNames: [],
