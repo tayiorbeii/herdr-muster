@@ -125,11 +125,6 @@ export function nextSection(sections, index, step = 1) {
   return starts[next < 0 ? next + starts.length : next];
 }
 
-export function nthOpen(rows, n) {
-  let open = 0;
-  return rows.findIndex((row) => row.kind === "open" && open++ === n);
-}
-
 export function digitIndex(char) {
   if (char.length !== 1) return -1;
   const digit = DIGITS.indexOf(char);

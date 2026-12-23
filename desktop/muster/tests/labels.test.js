@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { paneName, paneNumbers } from "../labels.js";
+import { paneName, paneNumbers, paneTitle } from "../labels.js";
 
 const tab = (id, index) => ({ id, index });
 const spaces = [
@@ -36,4 +36,10 @@ test("names use the same order as Desktop's pane header", () => {
   assert.equal(paneName(pane("a", "t1", { title: "notes.md", program: { name: "Neovim" } })), "notes.md");
   assert.equal(paneName(pane("a", "t1", { program: { name: "Neovim" } })), "Neovim");
   assert.equal(paneName(pane("a", "t1")), "");
+});
+
+test("a terminal address standing in for a missing title is not a name", () => {
+  assert.equal(paneTitle({ terminal: "t3", title: "t3" }), "");
+  assert.equal(paneTitle({ terminal: "t3", title: "build logs" }), "build logs");
+  assert.equal(paneName({ terminal: "t3", title: "t3", name: null, program: { name: "sleep" } }), "sleep");
 });

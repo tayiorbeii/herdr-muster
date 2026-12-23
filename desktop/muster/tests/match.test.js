@@ -75,3 +75,9 @@ test("strong names require word starts and a match for the entire pattern", () =
   assert.equal(strong("!app", "Orbit"), false);
   assert.equal(strong("", "Orbit"), false);
 });
+
+test("a lowercase query ending in final sigma matches an uppercase name", () => {
+  for (const [query, name] of [["ος", "ΟΣ"], ["οσ", "ος"], ["ΟΣ", "ΟΣ"]]) {
+    assert.notEqual(scoreField(parseQuery(query), name), null, `${query} in ${name}`);
+  }
+});

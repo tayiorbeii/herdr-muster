@@ -4,12 +4,17 @@
 
 import { clean } from "./text.js";
 
+/** The title a program set. Without one, Herdr gives the terminal's address ("t3"), which names nothing. */
+export function paneTitle(pane) {
+  return pane.title === pane.terminal ? "" : clean(pane.title);
+}
+
 /** A pane's name as Desktop's own pane header shows it. */
 export function paneName(pane) {
   const program = pane.program;
   return clean(pane.name)
     || ((program?.agent || program?.shell) && clean(program.name))
-    || clean(pane.title)
+    || paneTitle(pane)
     || clean(program?.name);
 }
 

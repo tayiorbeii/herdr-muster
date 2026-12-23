@@ -39,10 +39,15 @@ export function parseQuery(query) {
     const sensitive = UPPER.test(word);
     const accented = NON_ASCII.test(word) && MARK.test(word.normalize("NFD"));
     const normalized = accented ? word.normalize("NFC") : word;
-    const needle = Array.from(sensitive ? normalized : normalized.toLowerCase());
+    const needle = sensitive ? Array.from(normalized) : Array.from(normalized, fold);
     pattern.push({ needle, fallback: fallbackTable(needle), kind, negative, sensitive, accented });
   }
   return pattern;
+}
+
+// One character at a time, so a query and a name fold alike whatever follows; final sigma is a sigma.
+function fold(char) {
+  return char.toLowerCase().replace("ς", "σ");
 }
 
 function prepare(word, text) {
@@ -50,7 +55,7 @@ function prepare(word, text) {
   const normalized = word.accented ? text.normalize("NFC") : text.normalize("NFD").replace(MARKS, "");
   // Fold each code point so word boundaries still refer to the original case.
   const source = Array.from(normalized);
-  return [source, word.sensitive ? source : source.map((char) => char.toLowerCase())];
+  return [source, word.sensitive ? source : source.map(fold)];
 }
 
 function wordStart(text, index) {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildLines, digitIndex, emptyMessage, enterHint, filterRows, keepSelection,
-  nextSection, nthOpen, rowKey, searchFields,
+  nextSection, rowKey, searchFields,
 } from "../picker.js";
 
 function row(kind, name, props = {}) {
@@ -64,7 +64,6 @@ test("only strong name matches promote sections above open rows", () => {
   assert.deepEqual(result.rows, [project, open]);
   assert.deepEqual(rowLines(result.sections).map(({ row, index, digit }) => [row, index, digit]),
     [[project, 0, null], [open, 1, "1"]]);
-  assert.equal(nthOpen(result.rows, 0), 1);
   assert.equal(nextSection(result.sections, 0), 1);
   assert.equal(nextSection(result.sections, 1), 0);
   assert.deepEqual(kinds(filterRows([project, open], "")), ["open", "project"]);
@@ -120,7 +119,6 @@ test("open row lines have quick-jump numbers through zero, and numbers skip othe
   const { sections } = filterRows([tab, ...open, pane, project], "");
   assert.deepEqual(rowLines(sections).map((line) => line.digit), [..."1234567890", null, null, null, null]);
   const mixed = [project, open[0], tab, open[1], pane, open[2]];
-  assert.deepEqual([0, 1, 2, 3].map((n) => nthOpen(mixed, n)), [1, 3, 5, -1]);
 });
 
 test("digits and macOS Option glyphs map to the same open offsets", () => {

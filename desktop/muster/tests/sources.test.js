@@ -374,3 +374,20 @@ for (const stage of ["zoxide", "probe"]) {
     assert.deepEqual(calls, [stage === "zoxide" ? "zoxide" : "/bin/sh"]);
   });
 }
+
+test("a huge suggestion list is probed in parts and one failed part keeps the rest", async () => {
+  const many = Array.from({ length: 8000 }, (_, i) => `/home/sam/${"deep/".repeat(36)}${i}`);
+  const sizes = [];
+  const exec = async (command, args) => {
+    if (command === "zoxide") return { code: 0, stdout: many.join("\n") };
+    sizes.push(args.join("\0").length);
+    if (sizes.length === 2) throw new Error("E2BIG");
+    return { code: 0, stdout: args.includes("/home/sam/orbit-api") ? "p\0/home/sam/orbit-api\0/home/sam/orbit-api\x001\0" : "" };
+  };
+  const found = await gather({
+    history: [], extra: [], cards: [], home: "/home/sam", exec, cancelled: () => false,
+    config: { paths: ["/home/sam/orbit-api"], roots: [], useZoxide: true, cardsDir: null },
+  });
+  assert.ok(sizes.length > 2 && Math.max(...sizes) < 210_000);
+  assert.deepEqual(found.projects.map(({ path }) => path), ["/home/sam/orbit-api"]);
+});

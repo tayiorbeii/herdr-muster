@@ -1,4 +1,4 @@
-import { paneNumbers } from "./labels.js";
+import { paneNumbers, paneTitle } from "./labels.js";
 import { basename, clean, collapseHome, compare } from "./text.js";
 
 const kinds = ["open", "tab", "pane", "project"];
@@ -111,7 +111,7 @@ export function assembleRows({ spaces, panes, bound, projects, recent, originId,
     const paneNames = [];
     for (const pane of spacePanes) {
       if (pane.name == null) {
-        const title = clean(pane.title);
+        const title = paneTitle(pane);
         if (title) paneNames.push(title);
         continue;
       }

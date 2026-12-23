@@ -8,9 +8,9 @@ import { appHome, checking, closeOverlay, exec, home, machines, panes, props, re
 import * as fs from "fs/promises";
 import { loadCards } from "./cards.js";
 import { checkTarget, filterEntries, paneEntries, primary, secondary } from "./jump.js";
-import { buildLines, digitIndex, emptyMessage, enterHint, filterRows, keepSelection, nextSection, nthOpen, rowKey } from "./picker.js";
+import { buildLines, digitIndex, emptyMessage, enterHint, filterRows, keepSelection, nextSection, rowKey } from "./picker.js";
 import { assembleRows } from "./rows.js";
-import { gather, parseConfig } from "./sources.js";
+import { gather, parseConfig, probe } from "./sources.js";
 import { beginCreate, boundSpace, closed, readState, remember, settle, touch, touchPane } from "./store.js";
 import { normalizePath } from "./text.js";
 
@@ -18,6 +18,11 @@ const STATE = "muster.state";
 const HEIGHTS = { section: 30, area: 24, row: 34, pane: 44 };
 const LIST_HEIGHT = 420;
 const GLYPHS = { blocked: "●", working: "◐", done: "✓", idle: "○", unknown: "·" };
+
+function summary(names) {
+  const unique = [...new Set(names)];
+  return unique.slice(0, 2).join(", ") + (unique.length > 2 ? ` +${unique.length - 2}` : "");
+}
 
 export default class Muster extends View {
   init(_props, cx) {
@@ -32,19 +37,22 @@ export default class Muster extends View {
     this.warnings = [];
     this.loading = !this.panesOnly;
     this.closed = false;
+    this.drawn = null; // The selection on screen: what the person sees when they press a key.
+    this.digits = []; // Open rows by the number drawn beside them.
+    this.locating = false;
     this.scroll = VirtualListScrollHandle.new();
     this.origin = spaces().find((space) => space.active) ?? null;
 
     this.input = InputState.new({ placeholder: this.panesOnly ? "Jump to a pane…" : "Go to a space, tab, pane or project…" });
     this.input.on("change", (_event, cx) => {
       this.query = this.input.value();
-      this.key = null;
+      this.key = this.drawn = null;
       this.moved = false;
       this.note = null;
       cx.notify();
     });
     // Enter is handled here only: it also reaches on_key_down.
-    this.input.on("submit", (_event, cx) => this.go(this.current().item, cx));
+    this.input.on("submit", (_event, cx) => this.submit(cx));
     this.input.focus();
 
     if (checking()) {
@@ -109,10 +117,9 @@ export default class Muster extends View {
           this.warnings = [...this.warnings, `Project cards: ${loaded.warnings[0]}${more ? ` (and ${more} more)` : ""}`];
         }
       }
-      const local = spaces().filter((space) => space.machine === null);
       const found = await gather({
         history: this.state().history,
-        extra: [...local.map((space) => space.folder), ...panes().map((pane) => pane.cwd)].filter((path) => path?.startsWith("/")),
+        extra: this.livePaths(),
         config,
         cards,
         exec: (command, args) => exec(command, args),
@@ -121,7 +128,7 @@ export default class Muster extends View {
       });
       if (!found || this.closed) return;
       this.projects = found.projects;
-      this.canon = found.canon;
+      this.canon = { ...this.canon, ...found.canon };
       this.zoxide = found.zoxide;
       const open = this.rows().filter((row) => row.kind === "open" && row.path && this.isLocal(row)).map((row) => row.path);
       this.save(remember(this.state(), open));
@@ -132,6 +139,14 @@ export default class Muster extends View {
     // Results that arrive late may put a better match on top. Follow it unless the person chose a row.
     if (!this.moved) this.key = null;
     cx.notify();
+  }
+
+  /** Folders of this computer's spaces and panes, which may be links to a project's real path. */
+  livePaths() {
+    const local = spaces().filter((space) => space.machine === null);
+    const tabs = new Set(local.flatMap((space) => space.tabs.map((tab) => tab.id)));
+    const cwds = panes().filter((pane) => tabs.has(pane.tab)).map((pane) => pane.cwd);
+    return [...new Set([...local.map((space) => space.folder), ...cwds].filter((path) => path?.startsWith("/")))];
   }
 
   rows() {
@@ -175,6 +190,20 @@ export default class Muster extends View {
   keyOf(item) {
     if (!item) return null;
     return this.panesOnly ? item.id : rowKey(item);
+  }
+
+  /** Whether the item is still the one on screen. If not, says so instead of acting on another. */
+  confirm(item, cx) {
+    if (item && this.drawn === this.keyOf(item)) return true;
+    this.note = "The list just changed. Check the selection and try again.";
+    cx.notify();
+    return false;
+  }
+
+  /** Enter: the top result of what was just typed, else the row on screen. */
+  submit(cx) {
+    const { item } = this.current();
+    if (this.drawn === null || this.confirm(item, cx)) this.go(item, cx);
   }
 
   select(items, index, cx) {
@@ -223,6 +252,11 @@ export default class Muster extends View {
       cx.notify();
       return;
     }
+    if (!another) {
+      // A space that appeared since the search may hold this project under a linked path.
+      const unknown = this.livePaths().filter((path) => !Object.hasOwn(this.canon, path));
+      if (unknown.length) return this.locate(unknown, path, cx);
+    }
     const next = beginCreate(state, { path, spaces: spaces(), now: Date.now(), ready: this.ready() });
     if (!next.create) {
       this.note = "Already opening that project…";
@@ -233,6 +267,20 @@ export default class Muster extends View {
     this.save(next.state);
     run("space.new", { folder: path, machine: "" });
     this.leave();
+  }
+
+  /** Finds the real paths of `unknown` folders, then opens the project. */
+  locate(unknown, path, cx) {
+    if (this.locating) return;
+    this.locating = true;
+    cx.spawn(async (cx) => {
+      const { canon } = await probe({ paths: unknown, roots: [], exec: (command, args) => exec(command, args), cancelled: () => this.closed });
+      this.locating = false;
+      if (this.closed) return;
+      // A folder that cannot be read keeps its own path, so this never repeats.
+      this.canon = { ...this.canon, ...Object.fromEntries(unknown.map((folder) => [folder, folder])), ...canon };
+      this.create(path, cx, false);
+    });
   }
 
   closeSpace({ items, index, item }, cx) {
@@ -262,14 +310,20 @@ export default class Muster extends View {
     const { items, index, item } = now;
     if (key === "down") this.select(items, Math.min(index + 1, items.length - 1), cx);
     else if (key === "up" || (control && key === "p")) this.select(items, Math.max(index - 1, 0), cx);
-    else if (control && key === "r") this.rename(item);
+    else if (control && key === "r") {
+      if (this.confirm(item, cx)) this.rename(item);
+    }
     else if (this.panesOnly) return;
     else if (control && key === "n") {
-      if (item?.path && (item.kind === "project" || (item.kind === "open" && this.isLocal(item)))) this.create(item.path, cx, true);
-    } else if (control && key === "x") this.closeSpace(now, cx);
+      if (!event.is_held && item?.path && this.confirm(item, cx) && (item.kind === "project" || (item.kind === "open" && this.isLocal(item)))) this.create(item.path, cx, true);
+    } else if (control && key === "x") {
+      // Holding the key must not run on through the list.
+      if (!event.is_held && this.confirm(item, cx)) this.closeSpace(now, cx);
+    }
     else if (modifiers.alt && !modifiers.control && !modifiers.platform && digitIndex(key) >= 0) {
-      const target = nthOpen(items, digitIndex(key));
-      if (target >= 0) this.go(items[target], cx);
+      const wanted = this.digits[digitIndex(key)];
+      const target = items.find((row) => rowKey(row) === wanted);
+      if (target) this.go(target, cx);
     } else return;
     cx.stop_propagation();
   }
@@ -293,7 +347,7 @@ export default class Muster extends View {
   row(t, line, selected) {
     const { row, digit } = line;
     const label = row.kind === "open" ? row.space?.hint : row.space && [row.space.label, row.space.hint].filter(Boolean).join(" · ");
-    const extra = row.kind === "open" ? row.tabNames.join(", ") : "";
+    const extra = row.kind === "open" ? [summary(row.tabNames), summary(row.paneNames)].filter(Boolean).join("  ·  ") : "";
     return h_flex().id(`muster-${rowKey(row)}`).h(HEIGHTS.row).mx(4).px(8).gap(8).items_center().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.hover))
       .hover((style) => style.bg(t.hover))
@@ -301,7 +355,9 @@ export default class Muster extends View {
       .child(this.glyph(t, row.status))
       .child(div().flex_none().max_w(280).truncate().text_color(t.foreground).when(row.here, (el) => el.font_semibold()).child(row.name))
       .when(Boolean(label), (el) => el.child(div().flex_none().max_w(180).truncate().text_size(11).text_color(t.muted).child(label)))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(extra ? `${row.display}  ·  ${extra}` : row.display))
+      // The end of a path tells projects apart, so a long one loses its start.
+      .child(div().min_w(0).whitespace_nowrap().overflow_hidden().text_ellipsis_start().text_size(11).text_color(t.dim).child(row.display))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(extra))
       .when(Boolean(row.agent), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(row.agent)));
   }
 
@@ -323,6 +379,13 @@ export default class Muster extends View {
     return line.type === "pane" ? this.pane(t, line, line.index === selected) : this.row(t, line, line.index === selected);
   }
 
+  count(items) {
+    if (this.panesOnly && !this.query) return `${items.length} panes`;
+    if (this.query) return `${items.length} ${items.length === 1 ? "match" : "matches"}`;
+    const projects = items.filter((row) => row.kind === "project").length;
+    return `${items.filter((row) => row.kind === "open").length} open · ${projects} projects`;
+  }
+
   footer(t, item) {
     const keys = item ? [["↵", this.panesOnly ? "focus" : enterHint(item)]] : [];
     if (!this.panesOnly) keys.push(["tab", "next section"], ["⌥1-0", "open spaces"], ["⌃n", "new space"], ["⌃x", "close"]);
@@ -335,7 +398,8 @@ export default class Muster extends View {
   render(_cx) {
     const t = theme();
     const { items, lines, index, item } = this.current();
-    this.key = this.keyOf(item);
+    this.key = this.drawn = this.keyOf(item);
+    this.digits = lines.filter((line) => line.digit).map((line) => rowKey(line.row));
     const sizes = lines.map((line) => HEIGHTS[line.type]);
     const total = sizes.reduce((sum, size) => sum + size, 0);
     const at = lines.findIndex((line) => line.index === index);
@@ -357,7 +421,7 @@ export default class Muster extends View {
       .child(h_flex().m(12).mb(6).h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
         .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_color(t.foreground))
-        .when(this.loading, (el) => el.child(div().text_size(11).text_color(t.dim).child("finding projects…"))))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.loading ? "finding projects…" : this.count(items))))
       .child(lines.length
         ? v_flex().h(Math.min(LIST_HEIGHT, total)).min_h(0).mb(6).child(
           v_virtual_list("muster-list", lines.length, sizes, lineKey,

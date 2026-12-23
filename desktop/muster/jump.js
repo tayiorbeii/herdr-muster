@@ -1,4 +1,4 @@
-import { paneName, paneNumbers } from "./labels.js";
+import { paneName, paneNumbers, paneTitle } from "./labels.js";
 import { bestScore, parseQuery } from "./match.js";
 import { basename, clean, collapseHome } from "./text.js";
 
@@ -25,7 +25,7 @@ export function paneEntries({ spaces, panes }) {
       tabIndex: tab.index,
       cwd: clean(pane.cwd) || null,
       name: paneName(pane) || null,
-      title: clean(pane.title),
+      title: paneTitle(pane),
       agent: pane.program?.agent ? clean(pane.program.name) || null : null,
       app: clean(pane.app) || null,
       status: pane.status ?? null,

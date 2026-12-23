@@ -134,6 +134,35 @@ async function stdoutOf(exec, command, args) {
   }
 }
 
+// Systems limit a command's size, so long lists go in parts. Three bytes is the most a UTF-16 unit needs.
+const BATCH_BYTES = 200_000;
+
+/** Runs the probe over any number of folders. A part that fails loses only its own folders. */
+export async function probe({ paths, roots, exec, cancelled }) {
+  const batches = [[]];
+  let size = 0;
+  for (const path of paths) {
+    const bytes = path.length * 3 + 1;
+    if (size + bytes > BATCH_BYTES && size) {
+      batches.push([]);
+      size = 0;
+    }
+    batches.at(-1).push(path);
+    size += bytes;
+  }
+  const found = { canon: {}, repos: {}, children: [] };
+  for (const [index, batch] of batches.entries()) {
+    if (cancelled()) break;
+    const { command, args } = probeCommand({ paths: batch, roots: index ? [] : roots });
+    if (args.length <= 4) continue;
+    const part = parseProbe(await stdoutOf(exec, command, args) ?? "");
+    Object.assign(found.canon, part.canon);
+    Object.assign(found.repos, part.repos);
+    found.children.push(...part.children);
+  }
+  return found;
+}
+
 export async function gather({ history, extra, config, cards, exec, home, cancelled }) {
   if (cancelled()) return null;
   const zoxideOutput = config.useZoxide ? await stdoutOf(exec, "zoxide", ["query", "-l"]) : null;
@@ -153,10 +182,8 @@ export async function gather({ history, extra, config, cards, exec, home, cancel
 
   const inputs = [...history, ...config.paths, ...cardPaths.keys()];
   const paths = [...new Set([...inputs, ...extra, ...suggestions])];
-  const { command, args } = probeCommand({ paths, roots: config.roots });
-  const stdout = args.length > 4 ? await stdoutOf(exec, command, args) : "";
+  const { canon, repos, children } = await probe({ paths, roots: config.roots, exec, cancelled });
   if (cancelled()) return null;
-  const { canon, repos, children } = parseProbe(stdout ?? "");
   const canonical = (path) => Object.hasOwn(canon, path) ? canon[path] : null;
 
   const metadata = new Map();
