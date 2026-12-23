@@ -214,6 +214,12 @@ export default class Muster extends View {
       run("space.select", { id: existing });
       return this.leave();
     }
+    if (!this.ready()) {
+      // Until the spaces are known, one already open for this project could be missed.
+      this.note = "Still reading your spaces. Try again in a moment.";
+      cx.notify();
+      return;
+    }
     const next = beginCreate(state, { path, spaces: spaces(), now: Date.now(), ready: this.ready() });
     if (!next.create) {
       this.note = "Already opening that project…";
