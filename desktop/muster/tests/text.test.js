@@ -8,6 +8,7 @@ test("clean removes control and zero-width characters", () => {
   assert.equal(clean(" a\u001b[31mb\u200b "), "a[31mb");
   assert.equal(clean("\u200b\u200d"), "");
   assert.equal(clean(null), "");
+  assert.equal(clean("\u{1F469}\u200d\u{1F4BB} lab"), "\u{1F469}\u200d\u{1F4BB} lab");
 });
 
 test("paths normalise, expand and collapse", () => {
