@@ -87,6 +87,11 @@ default socket. The default local target may use `~/.config/herdr/herdr.sock`.
 Remote targets use `remote = "host"` for enumeration and still require a
 forwarded socket for focus.
 
+## Herdr Desktop
+
+[desktop/](desktop/README.md) holds a JavaScript port of the switcher and Jump
+Pane for Herdr Desktop. It installs separately and does not need this plugin.
+
 ## Bind it to a key
 
 Add this to your herdr `config.toml`, then run `herdr server reload-config`:
