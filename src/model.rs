@@ -759,6 +759,29 @@ mod tests {
     }
 
     #[test]
+    fn open_rows_carry_the_workspace_desk_thread() {
+        let workspaces = crate::herdr::parse_workspaces(
+            r#"{"result":{"workspaces":[{"workspace_id":"w1","label":"api","agent_status":"idle","tokens":{"para-desk":"api","para-t3":"thread-abc123"}},{"workspace_id":"w2","label":"web","agent_status":"idle"}]}}"#,
+        )
+        .unwrap();
+
+        let rows = assemble(&HashMap::new(), &workspaces, &[], &[], &[], &[], None);
+        let desk = |id: &str| {
+            rows.iter().find_map(|row| match &row.kind {
+                Kind::Open {
+                    workspace_id,
+                    desk_thread,
+                    ..
+                } if workspace_id == id => Some(desk_thread.clone()),
+                _ => None,
+            })
+        };
+
+        assert_eq!(desk("w1"), Some(Some("thread-abc123".to_string())));
+        assert_eq!(desk("w2"), Some(None));
+    }
+
+    #[test]
     fn missing_cwd_uses_a_sanitized_workspace_label() {
         let workspaces = crate::herdr::parse_workspaces(
             r#"{"result":{"workspaces":[{"workspace_id":"w1","label":"\u001b[2Jfallback","agent_status":"idle"}]}}"#,
