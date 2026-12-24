@@ -153,8 +153,9 @@ struct WsItem {
     number: Option<usize>,
     #[serde(default)]
     agent_status: String,
+    /// Read loosely: a missing, null or odd-shaped map must not fail the list.
     #[serde(default)]
-    tokens: HashMap<String, String>,
+    tokens: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -255,6 +256,17 @@ fn clean(value: Option<String>) -> Option<String> {
     })
 }
 
+/// The string-valued entries of a workspace's `tokens` object. Anything else,
+/// including a non-object, is dropped.
+fn string_tokens(value: &serde_json::Value) -> HashMap<String, String> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
+        .collect()
+}
+
 /// Longest thread id a Desk stamp may carry.
 const MAX_DESK_THREAD: usize = 80;
 
@@ -309,7 +321,7 @@ pub fn parse_workspaces(json: &str) -> Result<Vec<Workspace>> {
             } else {
                 workspace.agent_status
             },
-            desk_thread: desk_thread(&workspace.tokens),
+            desk_thread: desk_thread(&string_tokens(&workspace.tokens)),
         })
         .collect())
 }
@@ -810,6 +822,25 @@ mod tests {
         let workspaces = parse_workspaces(json).unwrap();
 
         assert_eq!(workspaces[0].desk_thread.as_deref(), Some("thread-abc123"));
+    }
+
+    #[test]
+    fn odd_shaped_tokens_give_no_link_and_do_not_fail_the_list() {
+        for tokens in [
+            "null",
+            "[]",
+            r#""para-t3""#,
+            r#"{"para-desk":"api","para-t3":42}"#,
+            r#"{"para-desk":null,"para-t3":"thread-abc123"}"#,
+        ] {
+            let json = format!(
+                r#"{{"result":{{"workspaces":[{{"workspace_id":"w1","label":"api","agent_status":"idle","tokens":{tokens}}}]}}}}"#
+            );
+            let workspaces =
+                parse_workspaces(&json).unwrap_or_else(|err| panic!("{tokens}: {err}"));
+
+            assert_eq!(workspaces[0].desk_thread, None, "{tokens}");
+        }
     }
 
     #[test]
