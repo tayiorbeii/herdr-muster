@@ -521,6 +521,7 @@ mod tests {
             label: label.into(),
             number: None,
             agent_status: status.into(),
+            desk_thread: None,
         }
     }
 
