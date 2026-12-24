@@ -370,6 +370,7 @@ mod tests {
                     label: "api".into(),
                     number: None,
                     agent_status: "working".into(),
+                    desk_thread: None,
                 }])
             }
         }
@@ -656,6 +657,7 @@ esac
                 label: "api".into(),
                 number: None,
                 agent_status: "idle".into(),
+                desk_thread: None,
             }])
         }
 

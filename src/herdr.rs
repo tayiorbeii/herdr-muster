@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 #[cfg(unix)]
@@ -42,6 +43,9 @@ pub struct Workspace {
     pub label: String,
     pub number: Option<usize>,
     pub agent_status: String,
+    /// The T3 Desk thread a sync tool stamped on this workspace, when its
+    /// tokens carry a valid Desk link. Display only.
+    pub desk_thread: Option<String>,
 }
 
 /// A tab inside a workspace. Used only to enrich pane rows with a human-readable
@@ -149,6 +153,8 @@ struct WsItem {
     number: Option<usize>,
     #[serde(default)]
     agent_status: String,
+    #[serde(default)]
+    tokens: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +255,23 @@ fn clean(value: Option<String>) -> Option<String> {
     })
 }
 
+/// Longest thread id a Desk stamp may carry.
+const MAX_DESK_THREAD: usize = 80;
+
+/// The Desk link stamped on a workspace: a `para-t3` thread id, kept only when
+/// a non-empty `para-desk` token sits beside it and the id is 1-80 characters
+/// of `A-Z a-z 0-9 : . _ -`. Anything else counts as no link; the value is
+/// never truncated or sanitized into shape.
+fn desk_thread(tokens: &HashMap<String, String>) -> Option<String> {
+    tokens.get("para-desk").filter(|desk| !desk.is_empty())?;
+    let thread = tokens.get("para-t3")?;
+    let valid = (1..=MAX_DESK_THREAD).contains(&thread.len())
+        && thread
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-'));
+    valid.then(|| thread.clone())
+}
+
 fn decode_public_number(value: &str) -> Option<usize> {
     if value.is_empty() {
         return None;
@@ -286,6 +309,7 @@ pub fn parse_workspaces(json: &str) -> Result<Vec<Workspace>> {
             } else {
                 workspace.agent_status
             },
+            desk_thread: desk_thread(&workspace.tokens),
         })
         .collect())
 }
@@ -778,6 +802,86 @@ mod tests {
         let workspaces = parse_workspaces(json).unwrap();
 
         assert_eq!(workspaces[0].label, "[2J dashboardK");
+    }
+
+    #[test]
+    fn workspace_tokens_with_a_desk_stamp_give_a_desk_thread() {
+        let json = r#"{"result":{"workspaces":[{"workspace_id":"w1","label":"api","agent_status":"idle","tokens":{"para-desk":"api","para-t3":"thread-abc123"}}]}}"#;
+        let workspaces = parse_workspaces(json).unwrap();
+
+        assert_eq!(workspaces[0].desk_thread.as_deref(), Some("thread-abc123"));
+    }
+
+    #[test]
+    fn regression_workspace_json_without_tokens_still_parses() {
+        let workspaces = parse_workspaces(WS).unwrap();
+
+        assert_eq!(workspaces.len(), 2);
+        assert_eq!(workspaces[0].desk_thread, None);
+        assert_eq!(workspaces[1].desk_thread, None);
+    }
+
+    fn tokens(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn desk_thread_accepts_a_valid_stamp() {
+        assert_eq!(
+            desk_thread(&tokens(&[
+                ("para-desk", "api"),
+                ("para-t3", "thread-abc123")
+            ]))
+            .as_deref(),
+            Some("thread-abc123")
+        );
+        assert_eq!(
+            desk_thread(&tokens(&[
+                ("para-desk", "api"),
+                ("para-t3", "a1:b2.c3_d4-e5")
+            ]))
+            .as_deref(),
+            Some("a1:b2.c3_d4-e5")
+        );
+    }
+
+    #[test]
+    fn desk_thread_needs_a_non_empty_desk_token() {
+        assert_eq!(desk_thread(&tokens(&[("para-t3", "thread-abc123")])), None);
+        assert_eq!(
+            desk_thread(&tokens(&[("para-desk", ""), ("para-t3", "thread-abc123")])),
+            None
+        );
+    }
+
+    #[test]
+    fn desk_thread_accepts_80_characters_and_rejects_81() {
+        let eighty = "a".repeat(80);
+        let eighty_one = "a".repeat(81);
+
+        assert_eq!(
+            desk_thread(&tokens(&[("para-desk", "api"), ("para-t3", &eighty)])),
+            Some(eighty.clone())
+        );
+        assert_eq!(
+            desk_thread(&tokens(&[("para-desk", "api"), ("para-t3", &eighty_one)])),
+            None
+        );
+    }
+
+    #[test]
+    fn desk_thread_treats_invalid_values_as_absent() {
+        for value in ["", "thread-\u{1b}[2Jabc", "thread abc123", "thread/abc123"] {
+            assert_eq!(
+                desk_thread(&tokens(&[("para-desk", "api"), ("para-t3", value)])),
+                None,
+                "{value:?}"
+            );
+        }
+        assert_eq!(desk_thread(&tokens(&[("para-desk", "api")])), None);
     }
 
     #[test]
