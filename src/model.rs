@@ -61,6 +61,8 @@ pub enum Kind {
         workspace_id: String,
         state: AgentState,
         agent: Option<String>,
+        /// The T3 Desk thread stamped on the workspace, if any. Display only.
+        desk_thread: Option<String>,
     },
     /// A tab inside an open workspace. Enter focuses this exact tab.
     Tab {
@@ -354,6 +356,7 @@ pub fn assemble(
                 workspace_id: workspace.workspace_id.clone(),
                 state,
                 agent,
+                desk_thread: workspace.desk_thread.clone(),
             },
         });
     }
@@ -872,6 +875,7 @@ mod tests {
                 workspace_id: "w1".into(),
                 state: AgentState::Idle,
                 agent: None,
+                desk_thread: None,
             },
         };
         assert_eq!(open.id(), RowId::Open("w1".into()));
