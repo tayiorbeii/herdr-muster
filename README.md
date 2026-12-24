@@ -128,6 +128,9 @@ unless needed to disambiguate.
   rows only. Tab metadata is best-effort: a missing or failing `herdr tab list`
   leaves rows without tab context instead of failing the list.
 - Dormant PARA projects show their card title, with the directory name as a fallback.
+- An open workspace row shows `T3 …` and the last 6 characters of a T3 thread
+  id when the workspace carries `para-desk` and `para-t3` tokens; a sync tool
+  can stamp them. The mark is display only and hides on narrow lists.
 - Enter jumps to the selected project. The open group is sorted
   most-recently-used first with the switcher's own workspace last, so Enter
   on the top row fast-tracks you back to where you were before opening the

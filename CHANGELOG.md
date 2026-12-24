@@ -7,6 +7,8 @@
 - **Herdr Desktop port** — `desktop/` holds a JavaScript version of the switcher
   and Jump Pane for Herdr Desktop, installed separately from the plugin. See
   [desktop/README.md](desktop/README.md).
+- **Desk link** — open workspace rows show `T3 …<last 6>` when the workspace
+  carries valid `para-desk` and `para-t3` tokens.
 
 ## 0.2.0 — 2026-09-24
 
