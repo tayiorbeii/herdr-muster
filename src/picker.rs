@@ -694,6 +694,13 @@ fn body_spans_with(
 /// One row constrained to `width` terminal display columns. `number` is the
 /// Alt+digit quick-jump number (1-9, 0) shown in front of open rows; dormant
 /// rows pass `None`.
+/// Characters of a Desk thread id shown after `T3 …`.
+const DESK_TAIL: usize = 6;
+/// Narrowest list that shows a Desk link at all.
+const DESK_MIN_WIDTH: usize = 50;
+/// Columns the row body must keep after a Desk link is budgeted out.
+const DESK_MIN_BODY: usize = 12;
+
 /// One stateful row: optional Alt+digit prefix, state glyph, bold name, muted
 /// context, and agent/state meta on the right.
 fn stateful_line(
@@ -732,7 +739,26 @@ fn stateful_line(
     };
     let meta_width = display_width(&meta);
     let meta_gap = usize::from(!meta.is_empty() && remaining > meta_width);
-    let body_budget = remaining.saturating_sub(meta_width + meta_gap);
+    let mut body_budget = remaining.saturating_sub(meta_width + meta_gap);
+    // A Desk link on an open workspace shows as `T3 …` plus the id's last six
+    // characters, right before the meta. It is budgeted out of the body so
+    // right-hand truncation never pushes the meta off first, and it only
+    // appears when the row is wide and the body keeps room for the name.
+    let desk = match &row.kind {
+        Kind::Open {
+            desk_thread: Some(thread),
+            ..
+        } => {
+            let tail = &thread[thread.len().saturating_sub(DESK_TAIL)..];
+            let desk = format!("T3 …{tail}");
+            let cost = display_width(&desk) + 1;
+            (width >= DESK_MIN_WIDTH && body_budget >= cost + DESK_MIN_BODY).then(|| {
+                body_budget -= cost;
+                desk
+            })
+        }
+        _ => None,
+    };
     let mut body = body_spans(
         name,
         &secondary_context(row),
@@ -768,6 +794,10 @@ fn stateful_line(
         ));
     }
     spans.extend(body);
+    if let Some(desk) = desk {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(desk, Style::default().fg(OVERLAY1)));
+    }
     if meta_gap > 0 {
         spans.push(Span::raw(" "));
     }
@@ -1539,8 +1569,17 @@ mod tests {
                 workspace_id: name.into(),
                 state: AgentState::Working,
                 agent: Some("claude".into()),
+                desk_thread: None,
             },
         }
+    }
+
+    fn open_with_desk(name: &str, display: &str, path: &str, thread: &str) -> Row {
+        let mut row = open(name, display, path, &[]);
+        if let Kind::Open { desk_thread, .. } = &mut row.kind {
+            *desk_thread = Some(thread.into());
+        }
+        row
     }
 
     fn open_with_tabs(
@@ -2125,6 +2164,56 @@ mod tests {
         assert_eq!(filtered, vec![2]);
         state.next_section(&filtered);
         assert_eq!(state.selected, 0);
+    }
+
+    #[test]
+    fn open_row_with_a_desk_link_shows_the_last_six_characters() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "thread-abc123");
+        let text = row_line(&row, 80, None).to_string();
+
+        assert!(text.contains("T3 …abc123"), "{text}");
+        assert!(!text.contains("thread-"), "{text}");
+        assert!(text.contains("api"), "{text}");
+        assert!(text.contains("claude · working"), "{text}");
+        assert!(display_width(&text) <= 80, "{text}");
+    }
+
+    #[test]
+    fn open_row_drops_the_desk_link_on_a_narrow_list() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "thread-abc123");
+        let text = row_line(&row, 40, None).to_string();
+
+        assert!(text.contains("api"), "{text}");
+        assert!(!text.contains("T3"), "{text}");
+    }
+
+    #[test]
+    fn open_row_shows_a_short_desk_thread_whole() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "abc");
+        let text = row_line(&row, 80, None).to_string();
+
+        assert!(text.contains("T3 …abc "), "{text}");
+    }
+
+    #[test]
+    fn regression_tab_and_pane_rows_never_show_a_desk_link() {
+        let tab = tab_row("api server", "w1", "w1:t2", "~/work · w1:t2");
+        let pane = pane_row("editor", "w1", "w1:p1", "~/work · w1:p1");
+
+        for width in [40, 80, 120] {
+            let text = row_line(&tab, width, None).to_string();
+            assert!(!text.contains("T3"), "{text}");
+            let text = row_line(&pane, width, None).to_string();
+            assert!(!text.contains("T3"), "{text}");
+        }
+    }
+
+    #[test]
+    fn open_row_with_a_desk_link_fits_every_width() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "thread-abc123");
+        for width in 1..=120 {
+            assert!(row_line(&row, width, Some(1)).width() <= width, "{width}");
+        }
     }
 
     #[test]
