@@ -691,9 +691,6 @@ fn body_spans_with(
     spans
 }
 
-/// One row constrained to `width` terminal display columns. `number` is the
-/// Alt+digit quick-jump number (1-9, 0) shown in front of open rows; dormant
-/// rows pass `None`.
 /// Characters of a Desk thread id shown after `T3 …`.
 const DESK_TAIL: usize = 6;
 /// Narrowest list that shows a Desk link at all.
@@ -701,6 +698,9 @@ const DESK_MIN_WIDTH: usize = 50;
 /// Columns the row body must keep after a Desk link is budgeted out.
 const DESK_MIN_BODY: usize = 12;
 
+/// One row constrained to `width` terminal display columns. `number` is the
+/// Alt+digit quick-jump number (1-9, 0) shown in front of open rows; dormant
+/// rows pass `None`.
 /// One stateful row: optional Alt+digit prefix, state glyph, bold name, muted
 /// context, and agent/state meta on the right.
 fn stateful_line(
@@ -749,7 +749,8 @@ fn stateful_line(
             desk_thread: Some(thread),
             ..
         } => {
-            let tail = &thread[thread.len().saturating_sub(DESK_TAIL)..];
+            let skip = thread.chars().count().saturating_sub(DESK_TAIL);
+            let tail: String = thread.chars().skip(skip).collect();
             let desk = format!("T3 …{tail}");
             let cost = display_width(&desk) + 1;
             (width >= DESK_MIN_WIDTH && body_budget >= cost + DESK_MIN_BODY).then(|| {
@@ -2185,6 +2186,24 @@ mod tests {
 
         assert!(text.contains("api"), "{text}");
         assert!(!text.contains("T3"), "{text}");
+    }
+
+    #[test]
+    fn open_row_shows_the_desk_link_from_width_50() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "thread-abc123");
+
+        assert!(!row_line(&row, 49, Some(1)).to_string().contains("T3"));
+        assert!(row_line(&row, 50, Some(1))
+            .to_string()
+            .contains("T3 …abc123"));
+    }
+
+    #[test]
+    fn open_row_desk_tail_is_taken_by_characters() {
+        let row = open_with_desk("api", "~/work/api", "/Users/test/work/api", "thread-é12345");
+        let text = row_line(&row, 80, None).to_string();
+
+        assert!(text.contains("T3 …é12345"), "{text}");
     }
 
     #[test]
